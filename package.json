@@ -1,6 +1,6 @@
 {
   "name": "shiye",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "拾页 · 本地对话归档与离线阅读",
   "private": true,
   "scripts": {

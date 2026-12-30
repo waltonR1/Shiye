@@ -7,7 +7,8 @@ type Item={id:string,ids?:string[],data:{title:string,health?:any,point?:unknown
 const props=defineProps<{embedded:boolean,folder:string,busy:boolean,items:Item[],active:string,remove:(id:string)=>Promise<void>,exportMarkdown:(id:string,ids?:string[],name?:string)=>Promise<string>}>()
 const emit=defineEmits<{connect:[change?:boolean,rescan?:boolean],select:[id:string],close:[],search:[]}>()
 const connected=computed(()=>props.folder.startsWith('已连接'))
-const statusLabel=computed(()=>!props.embedded?'本地预览':connected.value?'目录已连接':props.folder.startsWith('重新')?'重新授权目录':'选择归档目录')
+const manual=props.embedded&&typeof Reflect.get(window,'showDirectoryPicker')!=='function'
+const statusLabel=computed(()=>!props.embedded?'本地预览':manual?'手动导入':connected.value?'目录已连接':props.folder.startsWith('重新')?'重新授权目录':'选择归档目录')
 function directoryAction(change=false,rescan=false){
  modal.value?.close()
  emit('connect',change,rescan)
@@ -106,7 +107,7 @@ function restore(){
 </nav>
 <slot/>
 <section class="directory" :class="{connected}">
- <button type="button" class="storage-summary" :title="folder" :disabled="busy" @click="connected||!embedded?open('本地数据'):directoryAction()">
+ <button type="button" class="storage-summary" :title="folder" :disabled="busy" @click="connected||manual||!embedded?open('本地数据'):directoryAction()">
   <span class="drive"><HardDrive :size="18"/><i v-if="embedded"/></span>
   <span><strong>本地归档</strong><small>{{busy?'正在处理…':statusLabel}} · {{items.length}} 个会话</small></span>
  </button>
@@ -116,7 +117,8 @@ function restore(){
  <div class="modal-inner">
  <header>{{mode}}<button aria-label="关闭" class="icon-btn" @click="modal?.close()"><X :size="18"/></button></header>
  <template v-if="mode==='本地数据'">
-  <section v-if="embedded" class="storage-actions">
+  <p v-if="manual">此浏览器不支持目录授权。采集结束后请手动导出 JSON，保留原文件，再通过「导入会话」打开。</p>
+    <section v-else-if="embedded" class="storage-actions">
    <div class="folder-info"><HardDrive :size="18"/><strong>{{folder}}</strong></div>
    <button v-if="!connected" class="shelf-action" :disabled="busy" @click="directoryAction()"><FolderInput :size="17"/>{{statusLabel}}</button>
    <button v-if="connected" class="shelf-action" :disabled="busy" @click="directoryAction(false,true)"><FolderSync :size="17"/>检查并恢复会话</button>
@@ -129,7 +131,7 @@ function restore(){
    <p>已校验 {{Object.keys(pending).length}} 项。恢复将替换全部本地设置和修改，原始会话不受影响。建议先备份当前修改。</p>
    <button class="solid" @click="restore">确认替换并刷新</button>
   </div>
-  <div class="app-version">拾页 Shiye · 0.12.0</div>
+  <div class="app-version">拾页 Shiye · 0.13.0</div>
   <template v-if="hidden.length"><h4>已隐藏的会话</h4>
    <button class="shelf-action" v-for="e in hidden" :key="e.id" @click="toggle('hidden',e.id)"><ArchiveRestore :size="16"/>显示 {{localTitle(e)}}</button>
   </template>

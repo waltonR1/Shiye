@@ -11,7 +11,17 @@ export async function directoryStatus(){
 }
 export async function chooseDirectory(change=false){
   let dir=change?null:await read();
-  if(!dir)dir=await window.showDirectoryPicker({...mode,id:'archive'});
+  if(!dir){
+    if(typeof window.showDirectoryPicker!=='function')
+      throw Error('此浏览器不支持目录授权。请手动导出采集包并用「导入会话」打开。')
+    try{dir=await window.showDirectoryPicker({...mode,id:'archive'})}
+    catch(e){
+      if(e.name==='AbortError')throw Error('已取消选择目录，原设置保持不变')
+      if(e.name==='SecurityError'||e.name==='NotAllowedError')
+        throw Error('浏览器未允许访问目录，请检查权限或手动导出采集包')
+      throw e
+    }
+  }
   if(!await allowed(dir)&&await dir.requestPermission(mode)!=='granted')throw Error('目录未获得写入授权');
   await archiveSetting('directory',dir);
 }

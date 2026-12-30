@@ -359,7 +359,7 @@
   async function pack(automatic=false){
     const a=audit();
     const gaps=plan(a);
-    const obj={version:3,collectorVersion:'0.12.0',startedAt:new Date(Number(time)).toISOString(),conversationId:id,exportedAt:new Date().toISOString(),completion:{
+    const obj={version:3,collectorVersion:'0.13.0',startedAt:new Date(Number(time)).toISOString(),conversationId:id,exportedAt:new Date().toISOString(),completion:{
       timing:timing(),pagination:pagination(),
       state:state==='review'&&(base?!!match:a.network.complete)&&!a.missingSnapshots.length&&!gaps.todo.length&&!a.missingControls.length&&!Object.keys(a.missing).length&&!pending&&!a.failures&&!a.unavailable&&a.extraSaved===a.extraFound&&a.iconsSaved===a.iconsFound&&[...docs.files.values()].every(f=>f.status==='saved')?'coverage-only':'partial',
       matching:'unverified-image-candidates',round,jumps,repair:{...repair,network:gaps.network,unresolved:gaps.todo}},trace,...a,pages:h.pages,slots:Object.fromEntries(h.slots),
@@ -417,6 +417,10 @@
   }
   async function autoSave(){
     if(!globalThis.chrome?.runtime?.id)return;
+    if(typeof window.showDirectoryPicker!=='function'){
+      show('浏览器不支持目录授权 · 请手动导出采集包，再到查看器导入');
+      return;
+    }
     pauseButton.disabled=full.disabled=exportButton.disabled=true;
     show('正在保存原始包并同步查看器','save');
     try{

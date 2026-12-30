@@ -2,9 +2,9 @@
 <h1 align="center">拾页 · Shiye</h1>
 <p align="center">把 ChatGPT 对话存到自己的电脑，断网也能继续阅读。</p>
 
-[安装和使用](docs/INSTALL.md) · [隐私说明](docs/PRIVACY.md) · [采集细节](scripts/PAGE-CAPTURE.md)
+[安装和使用](docs/INSTALL.md) · [隐私说明](docs/PRIVACY.md) · [采集细节](scripts/PAGE-CAPTURE.md) · [后续计划](docs/ROADMAP.md)
 
-**0.12.0 · Chrome 116+**　使用已登录的标签页采集，在扩展内按项目阅读、搜索和导出。无需本机服务或 AI API。
+**0.13.0 · 桌面 Chrome 和 Edge · Brave 支持手动归档**　使用已登录的标签页采集，在扩展内按项目阅读、搜索和导出。无需本机服务或 AI API。
 
 ![拾页浅色界面，使用虚构的读书会示例](docs/images/preview.png)
 
@@ -17,12 +17,24 @@
 
 仅浏览对话不会启动采集。在对话页只想阅读归档时，可从扩展详情进入「扩展程序选项」。旧版本机查看器的迁移行为见[隐私说明](docs/PRIVACY.md)。
 
+## 浏览器支持
+
+各浏览器共用一个 `-chrome.zip` 安装包。最低 Chromium 版本要求为 116，建议使用最新版。
+
+| 桌面浏览器 | 扩展管理页 | 归档方式 |
+| --- | --- | --- |
+| Google Chrome | `chrome://extensions` | 选择目录，自动保存和增量合并 |
+| Microsoft Edge | `edge://extensions` | 选择目录，自动保存和增量合并 |
+| Brave | `brave://extensions` | 测试环境未提供目录选择接口，使用手动导出和导入 |
+
+不同浏览器的会话库、选态与授权各自独立。迁移步骤及验证范围见[安装说明](docs/INSTALL.md)。其他 Chromium 浏览器暂未验证。
+
 ## 快速开始
 
-1. 从[发布页](https://github.com/waltonR1/Shiye/releases/latest)下载并解压 `Shiye-0.12.0-chrome.zip` 到固定位置。打开 `chrome://extensions`，开启开发者模式，加载包含 `manifest.json` 的目录。
-2. 在普通网页点击拾页，选择单独的本地归档目录，允许读写。
-3. 打开自己的 ChatGPT 对话，保存草稿，等回复结束后点击拾页。页面会重新加载并滚动。采集结束后检查保存和资源状态。
-4. 再次采集同一对话时，拾页会检查新增内容。离线阅读可从扩展的「扩展程序选项」进入。
+1. 从[发布页](https://github.com/waltonR1/Shiye/releases/latest)下载对应版本的 `-chrome.zip` 并解压到固定位置。打开上表中的扩展管理页，开启开发者模式，加载包含 `manifest.json` 的目录。
+2. 在普通网页点击拾页，选择单独的本地归档目录，允许读写。若显示「手动导入」，跳过目录授权。
+3. 打开自己的 ChatGPT 对话，保存草稿，等回复结束后点击拾页。页面会重新加载并滚动。采集结束后检查保存和资源状态。手动模式请点击「导出当前结果」，保留 JSON 文件，在查看器中选择「导入会话」。
+4. 自动模式再次采集同一对话时，拾页会检查新增内容。离线阅读可从扩展的「扩展程序选项」进入。
 
 > 原始包和个人设置需分别备份。请勿公开包含对话、图片、附件或本地修改的目录。
 
@@ -58,13 +70,13 @@
 
 | 位置 | 内容 |
 | --- | --- |
-| `extension/` | Chrome 扩展入口、采集与本地同步、图标和验证脚本 |
+| `extension/` | Chromium 扩展入口、采集与本地同步、图标和验证脚本 |
 | `viewer/` | Vue 查看器、组件渲染、搜索、归档合并和导出 |
 | `scripts/`、`docs/` | 构建、核对、打包工具及使用文档 |
 | `output/capture-extension/` | 构建后可直接加载的扩展 |
-| `output/releases/` | Chrome 安装包 `Shiye-<版本号>-chrome.zip` 和 `SHA256SUMS.txt` |
+| `output/releases/` | 扩展安装包 `Shiye-<版本号>-chrome.zip` 和 `SHA256SUMS.txt` |
 
-普通用户只需下载 Chrome 安装包和校验清单。`SHA256SUMS.txt` 仅校验同版本的 Chrome 安装包。开发者可在对应 Release 的 Assets 下选择 GitHub 自动生成的 `Source code (zip)` 或 `Source code (tar.gz)`，解压后按下方步骤构建。
+普通用户只需下载 扩展安装包和校验清单。`SHA256SUMS.txt` 仅校验同版本的 扩展安装包。开发者可在对应 Release 的 Assets 下选择 GitHub 自动生成的 `Source code (zip)` 或 `Source code (tar.gz)`，解压后按下方步骤构建。
 
 ## 从源码构建
 
@@ -87,6 +99,16 @@ node viewer/verify-package.mjs output/capture-extension
 ```
 
 ## 测试
+
+在已安装对应桌面浏览器的电脑上，可对同一构建目录分别执行以下命令。Brave 需先将环境变量 `BRAVE_PATH` 指向浏览器可执行文件。
+
+```sh
+node viewer/verify-package.mjs output/capture-extension --browser=chrome
+node viewer/verify-package.mjs output/capture-extension --browser=msedge
+node viewer/verify-package.mjs output/capture-extension --browser=brave
+```
+
+测试使用新的临时配置和合成数据。测试工具通过 CDP 加载解压包，需要浏览器支持 `Extensions.loadUnpacked`。
 
 运行 `npm test` 验证导出逻辑。构建后也可在具备 Playwright Chromium 的环境中用自己的文件运行以下断网测试。
 
