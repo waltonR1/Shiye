@@ -1,0 +1,192 @@
+import '../../extension/local.js';
+
+export const embedded=location.protocol==='chrome-extension:';
+const mode={mode:'readwrite'};
+const read=()=>archiveSetting('directory');
+const allowed=async dir=>dir&&(await dir.queryPermission(mode))==='granted';
+const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+export async function directoryStatus(){
+  const dir=await read();
+  return !dir?'选择归档目录':await allowed(dir)?'已连接 · '+dir.name:'重新授权 · '+dir.name;
+}
+export async function chooseDirectory(change=false){
+  let dir=change?null:await read();
+  if(!dir)dir=await window.showDirectoryPicker({...mode,id:'archive'});
+  if(!await allowed(dir)&&await dir.requestPermission(mode)!=='granted')throw Error('目录未获得写入授权');
+  await archiveSetting('directory',dir);
+}
+export async function restore(importFiles,lookup,incremental=false){
+  const dir=await read()
+  if(!await allowed(dir))throw Error('请先授权归档目录')
+  const errors=[]
+  let count=0
+  for await(const folder of dir.values()){
+    if(folder.kind!=='directory'||!/^\w[\w-]{0,127}$/.test(folder.name))continue
+    try{
+      const packages=[]
+      if(incremental&&!await lookup(folder.name))continue
+      for await(const f of folder.values()){
+        if(incremental&&!f.name.startsWith('delta-'))continue
+        if(f.kind!=='file'||!/^(capture|delta)-[a-f0-9]{64}\.json$/.test(f.name))continue
+        try{
+          const file=await f.getFile()
+          if(!file.name.includes(await hash(await file.arrayBuffer())))throw Error('校验失败')
+          const raw=JSON.parse(await file.text())
+          if(raw.conversationId!==folder.name)throw Error('会话不一致')
+          const full=raw.version===3
+          if(!full&&raw.kind!=='archive-delta-v1')throw Error('版本未知')
+          if(raw.missingSnapshots?.length||full&&!raw.network?.complete)throw Error('缺少消息或控件')
+          packages.push({file,full,t:Date.parse(raw.exportedAt)||0,n:raw.network.visibleIds.length,base:raw.baseKey,next:raw.nextKey,ids:raw.network.orderedIds})
+        }catch(e){errors.push(f.name.slice(0,18)+'… '+e.message)}
+      }
+      if(!packages.length)continue
+      let state=await lookup(folder.name),changed=false
+      const full=packages.filter(p=>p.full).sort((a,b)=>b.n-a.n||b.t-a.t)
+      for(const p of full){
+        if(state?.point&&p.n<state.n)continue
+        if(state?.point&&p.n===state.n&&(p.t<state.time||state.digest===p.file.name))break
+        if(await importFiles([p.file],true,true)){changed=true;break}
+        errors.push(p.file.name.slice(0,18)+'… 全量包未合并')
+      }
+      state=await lookup(folder.name)
+      const deltas=packages.filter(p=>!p.full).sort((a,b)=>a.t-b.t)
+      while(state?.point){
+        const i=deltas.findIndex(p=>p.base===state.point.key)
+        if(i<0)break
+        if(deltas.filter(p=>p.base===state.point.key).some(p=>p.next!==deltas[i].next)){
+          errors.push(folder.name.slice(0,8)+' 增量分支冲突');break
+        }
+        const [p]=deltas.splice(i,1)
+        if(await importFiles([p.file],true,true)){changed=true;state=await lookup(folder.name)}
+        else errors.push(p.file.name.slice(0,18)+'… 增量未合并')
+      }
+      const known=new Set(state?.point?.records?.map(r=>r[0]))
+      for(const p of deltas)if(!p.ids.every(id=>known.has(id)))errors.push(p.file.name.slice(0,18)+'… 缺少前序版本')
+      if(changed)count++
+    }catch(e){errors.push(folder.name.slice(0,8)+' '+e.message)}
+  }
+  return {count,errors}
+}
+export async function migrateState(){
+  const old=await archiveSetting('legacy');
+  if(!old)return '';
+  const previous=await archiveSetting('migration');
+  if(previous?.time===old.time)return '';
+  const entries=old.entries.filter(([key])=>/^archive\.(active$|v2\/|demo\.v1\/|press\.v1\/)/.test(key));
+  let skipped=0;
+  for(const [key,value] of entries){
+    const current=localStorage.getItem(key);
+    if(current!==null&&current!==value){skipped++;continue}
+    localStorage.setItem(key,value);
+    if(localStorage.getItem(key)!==value)throw Error('本地状态未完整迁移');
+  }
+  const message=skipped?'有 '+skipped+' 项设置与旧版不同，已保留当前设置。':'';
+  await archiveSetting('migration',{skipped,time:old.time});
+  return message;
+}
+async function saveFile(root,pkg){
+  if(!/^\w[\w-]{0,127}$/.test(pkg.id))throw Error('非法会话编号');
+  const text=pkg.parts.join('');
+  const raw=JSON.parse(text);
+  if(raw.conversationId!==pkg.id||await hash(new TextEncoder().encode(text))!==pkg.digest)throw Error('传输校验失败');
+  const dir=await root.getDirectoryHandle(pkg.id,{create:true});
+  const name=(raw.kind==='archive-delta-v1'?'delta-':'capture-')+pkg.digest+'.json';
+  const handle=await dir.getFileHandle(name,{create:true});
+  const prior=await handle.getFile();
+  if(!prior.size){
+    const stream=await handle.createWritable();
+    try{await stream.write(text);await stream.close()}catch(e){await stream.abort().catch(()=>{});throw e}
+  }
+  const file=await handle.getFile();
+  if(await hash(await file.arrayBuffer())!==pkg.digest)throw Error('文件回读校验失败，未覆盖已有数据');
+  return {file,raw};
+}
+export function commit(point){
+  return chrome.runtime.sendMessage({type:'archive-commit',point});
+}
+export function drain(importFiles,entries,status){
+  return navigator.locks.request('archive-apply',async()=>{
+    const ids=await archiveQueue('readonly',s=>s.getAllKeys());
+    if(!ids.length)return;
+    const dir=await read();
+    if(!await allowed(dir)){status('有待保存的采集包，请授权目录');return 'permission'}
+    const items=[];let failed=0;
+    for(const id of ids){
+      const p=await archiveQueue('readonly',s=>s.get(id));
+      items.push({id,time:p.time||0});
+    }
+    for(const {id} of items.sort((a,b)=>a.time-b.time)){
+      const pkg=await archiveQueue('readonly',s=>s.get(id));
+      let file
+      try{file=(await saveFile(dir,pkg)).file}catch{failed++;continue}
+      const ok=await importFiles([file],true);
+      const data=await entries(pkg.id);
+      if(ok&&data?.point){
+        const result=await commit(data.point);
+        if(!result?.ok)throw Error('采集位置尚未同步');
+        status('已更新「'+data.title+'」'+(data.health?.warning?' · 有资源缺项，详见会话设置':''),true);
+      }else status('已落盘，未合并，请核对缺项或历史版本');
+      await archiveSetting('receipt/'+id,{saved:true,ok:!!ok,count:data?.n,warning:data?.health?.warning});
+      await archiveQueue('readwrite',s=>s.delete(id));
+    }
+    if(failed)throw Error(failed+' 个采集包写入失败，已保留待重试')
+  });
+}
+export function listen(run,migrate){
+  chrome.runtime.onMessage.addListener((m,sender,reply)=>{
+    if(sender.id!==chrome.runtime.id)return;
+    if(m.type==='archive-migrate'){migrate();return}
+    if(m.type!=='archive-drain')return;
+    run().then(async reason=>reply(await archiveSetting('receipt/'+m.digest)||
+      {pending:true,reason:reason||'busy'})).catch(e=>reply({pending:true,reason:e?.name==='NotAllowedError'?'permission':'write'}));
+    return true;
+  });
+}
+
+export async function loadProjects(apply){
+  try{
+    const dir=await read();
+    if(!await allowed(dir))return;
+    const file=await (await dir.getFileHandle('projects.json')).getFile();
+    if(file.size>1024*1024)return;
+    const {sources,projects,version}=JSON.parse(await file.text());
+    if(version===1&&Array.isArray(projects))apply(sources,projects);
+  }catch{/* The optional local index may not exist. */}
+}
+
+// Older libraries did not retain the snapshot text. Supplement only exact matches.
+export async function legacyText(data){
+  const result=new Map()
+  const needed=new Map(data.messages.filter(m=>m.role==='assistant'&&!m.networkOnly&&!m.snapshotText&&!m.fallbackText).map(m=>[m.id,m]))
+  if(!embedded||!needed.size||!/^\w[\w-]{0,127}$/.test(data.id))return result
+  try{
+    const root=await read()
+    if(!await allowed(root))return result
+    const folder=await root.getDirectoryHandle(data.id)
+    const files=[]
+    for await(const f of folder.values()){
+      if(f.kind==='file'&&/^(capture|delta)-[a-f0-9]{64}\.json$/.test(f.name))files.push(await f.getFile())
+    }
+    for(const file of files.sort((a,b)=>b.lastModified-a.lastModified)){
+      try{
+        if(!file.name.includes(await hash(await file.arrayBuffer())))continue
+        const raw=JSON.parse(await file.text())
+        if(raw.conversationId!==data.id)continue
+        for(const row of raw.records||raw.pages.flatMap(p=>p.messages)){
+          const m=needed.get(row.id),text=raw.snapshots?.[row.id]?.text
+          if(m&&row.author?.role===m.role&&typeof text==='string'&&text.trim()&&
+              JSON.stringify(m.details?.content)===JSON.stringify(row.content)){
+            result.set(row.id,text);needed.delete(row.id)
+          }
+        }
+      }catch{continue}
+      if(!needed.size)break
+    }
+  }catch{/* A disconnected archive still has the stored component tree. */}
+  return result
+}
+
+export async function forgetPoint(id){
+ const result=await chrome.runtime.sendMessage({type:'archive-forget',id})
+ if(!result?.ok)throw Error('采集位置未清除')
+}

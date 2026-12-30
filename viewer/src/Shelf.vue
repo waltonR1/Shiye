@@ -1,0 +1,171 @@
+<script setup lang="ts">
+import Picker from './Picker.vue'
+import {computed,ref} from 'vue'
+import {Search,Folder,FolderOpen,FolderPlus,Ellipsis,Settings2,ChevronDown,ChevronRight,FileText,Download,Upload,X,PanelLeftClose,HardDrive,FolderSync,FolderInput,ArchiveRestore} from '@lucide/vue'
+import {layout,localTitle,change,backup,inspectBackup,replaceBackup} from './personal'
+type Item={id:string,ids?:string[],data:{title:string,health?:any,point?:unknown}}
+const props=defineProps<{embedded:boolean,folder:string,busy:boolean,items:Item[],active:string,remove:(id:string)=>Promise<void>,exportMarkdown:(id:string,ids?:string[],name?:string)=>Promise<string>}>()
+const emit=defineEmits<{connect:[change?:boolean,rescan?:boolean],select:[id:string],close:[],search:[]}>()
+const connected=computed(()=>props.folder.startsWith('已连接'))
+const statusLabel=computed(()=>!props.embedded?'本地预览':connected.value?'目录已连接':props.folder.startsWith('重新')?'重新授权目录':'选择归档目录')
+function directoryAction(change=false,rescan=false){
+ modal.value?.close()
+ emit('connect',change,rescan)
+}
+const projectOf=(id:string)=>layout.value.assignments[id]??layout.value.sources[id]??''
+const hidden=computed(()=>props.items.filter(i=>layout.value.hidden.includes(i.id)))
+const groups=computed(()=>[...layout.value.projects,{id:'',name:'未分组'}].map(p=>({...p,
+ folded:layout.value.folded.includes(p.id),rows:props.items.filter(i=>!layout.value.hidden.includes(i.id)&&projectOf(i.id)===p.id)
+ .sort((a,b)=>localTitle(a).localeCompare(localTitle(b),'zh-CN',{numeric:true}))})).filter(g=>g.id||g.rows.length))
+const modal=ref<HTMLDialogElement>(),mode=ref(''),name=ref(''),id=ref(''),group=ref(''),error=ref('')
+const current=computed(()=>props.items.find(e=>e.id===id.value))
+const health=computed(()=>current.value?.data.health)
+const projectItems=computed(()=>props.items.filter(e=>projectOf(e.id)===id.value&&!layout.value.hidden.includes(e.id)).sort((a,b)=>localTitle(a).localeCompare(localTitle(b),'zh-CN',{numeric:true})))
+const deleting=ref(false)
+async function erase(){
+ try{await props.remove(id.value);modal.value?.close()}catch{error.value='移除失败，请重新打开会话'}
+}
+const exporting=ref(false),notice=ref('')
+async function download(){
+ const target=id.value
+ exporting.value=true;notice.value='';error.value=''
+ try{const message=await (mode.value==='项目设置'?props.exportMarkdown(target,projectItems.value.map(e=>e.id),name.value):props.exportMarkdown(target));if(target===id.value)notice.value=message}
+ catch(e){if(target===id.value)error.value=e instanceof Error?e.message:'导出失败'}
+ finally{exporting.value=false}
+}
+const pending=ref<Record<string,string>|null>(null)
+function open(kind:string,target='',title=''){
+ deleting.value=false;mode.value=kind;id.value=target;name.value=title;group.value=projectOf(target)
+ notice.value='';pending.value=null;error.value='';modal.value?.showModal()
+}
+function save(){
+ try{
+  const label=name.value.trim()
+  if(!label)throw Error('请输入名称')
+  change(x=>{
+   if(mode.value==='会话设置'){
+    x.names[id.value]=label;x.assignments[id.value]=group.value
+    x.folded=x.folded.filter(p=>p!==group.value)
+   }else{
+    if(x.projects.some(p=>p.name===label&&p.id!==id.value))throw Error('已有同名项目')
+    const project=x.projects.find(p=>p.id===id.value)
+    if(project)project.name=label
+    else x.projects.push({id:crypto.randomUUID(),name:label})
+   }
+  })
+  modal.value?.close()
+ }catch(e){error.value=String(e)}
+}
+function dissolve(){
+ change(x=>{
+  x.projects=x.projects.filter(p=>p.id!==id.value)
+  for(const [k,v] of Object.entries(x.assignments))if(v===id.value)x.assignments[k]=''
+  for(const [k,v] of Object.entries(x.sources))if(v===id.value){delete x.sources[k];x.assignments[k]??=''}
+ })
+ modal.value?.close()
+}
+function toggle(field:'folded'|'hidden',value:string){
+ change(x=>{x[field]=x[field].includes(value)?x[field].filter(i=>i!==value):[...x[field],value]})
+}
+async function load(e:Event){
+ const input=e.target as HTMLInputElement
+ pending.value=null;error.value=''
+ try{if(input.files?.[0])pending.value=await inspectBackup(input.files[0])}
+ catch{error.value='文件无效或校验失败，现有数据未改动。'}
+ finally{input.value=''}
+}
+function restore(){
+ try{if(pending.value)replaceBackup(pending.value)}catch{error.value='恢复失败，请检查浏览器存储空间。'}
+}
+</script>
+<template>
+<div class="brand"><img src="../../extension/icons/shiye.svg" width="28" height="28" alt="">拾页<button class="icon-btn" aria-label="收起会话栏" @click="emit('close')"><PanelLeftClose :size="19"/></button></div>
+<button class="shelf-action" aria-label="搜索对话" @click="emit('search')"><Search :size="18"/>搜索对话<kbd>Ctrl K</kbd></button>
+<slot name="import"/>
+<button class="shelf-action" @click="open('新建项目')"><FolderPlus :size="18"/>新建项目</button>
+<nav class="local-list" aria-label="已保存对话">
+ <div v-for="g in groups" :key="g.id" class="project">
+  <div class="shelf-row heading" v-if="g.id">
+   <button class="shelf-action" :aria-expanded="!g.folded" @click="toggle('folded',g.id)">
+    <Folder v-if="g.folded" :size="17"/><FolderOpen v-else :size="17"/><span>{{g.name}}</span>
+    <ChevronRight v-if="g.folded" :size="13"/><ChevronDown v-else :size="13"/>
+   </button>
+   <button class="icon-btn" :aria-label="'管理项目 '+g.name" @click="open('项目设置',g.id,g.name)"><Ellipsis :size="17"/></button>
+  </div>
+  <div v-else class="sidebar-caption">未分组</div>
+  <div v-show="!g.folded" class="group-list">
+   <div v-for="e in g.rows" :key="e.id" class="shelf-row">
+    <button class="conversation-link" :title="localTitle(e)" :aria-current="active===e.id?'true':undefined" @click="emit('select',e.id)">
+     <FileText v-if="!g.id" :size="16"/><span>{{localTitle(e)}}</span>
+    </button>
+    <button class="icon-btn" :aria-label="'管理会话 '+localTitle(e)" @click="open('会话设置',e.id,localTitle(e))"><Ellipsis :size="17"/></button>
+   </div>
+   <small v-if="!g.rows.length">在会话设置中移入对话</small>
+  </div>
+ </div>
+</nav>
+<slot/>
+<section class="directory" :class="{connected}">
+ <button type="button" class="storage-summary" :title="folder" :disabled="busy" @click="connected||!embedded?open('本地数据'):directoryAction()">
+  <span class="drive"><HardDrive :size="18"/><i v-if="embedded"/></span>
+  <span><strong>本地归档</strong><small>{{busy?'正在处理…':statusLabel}} · {{items.length}} 个会话</small></span>
+ </button>
+ <button class="icon-btn storage-settings" title="本地数据与设置" aria-label="本地数据" @click="open('本地数据')"><Settings2 :size="18"/></button>
+</section>
+<dialog ref="modal" class="shelf-modal" @click.self="modal?.close()">
+ <div class="modal-inner">
+ <header>{{mode}}<button aria-label="关闭" class="icon-btn" @click="modal?.close()"><X :size="18"/></button></header>
+ <template v-if="mode==='本地数据'">
+  <section v-if="embedded" class="storage-actions">
+   <div class="folder-info"><HardDrive :size="18"/><strong>{{folder}}</strong></div>
+   <button v-if="!connected" class="shelf-action" :disabled="busy" @click="directoryAction()"><FolderInput :size="17"/>{{statusLabel}}</button>
+   <button v-if="connected" class="shelf-action" :disabled="busy" @click="directoryAction(false,true)"><FolderSync :size="17"/>检查并恢复会话</button>
+   <button v-if="connected||folder.startsWith('重新')" class="shelf-action" :disabled="busy" @click="directoryAction(true)"><FolderInput :size="17"/>更换目录</button>
+  </section>
+  <p>备份项目分组、会话名称、阅读位置、选项、备注和控件修改。原始对话与附件请单独保留。</p>
+  <button class="shelf-action" @click="backup().catch(()=>error='备份失败')"><Download :size="17"/>备份本地修改</button>
+  <label class="shelf-action restore-file"><Upload :size="17"/>从备份恢复<input type="file" accept=".json" @change="load"></label>
+  <div v-if="pending" class="restore-warning">
+   <p>已校验 {{Object.keys(pending).length}} 项。恢复将替换全部本地设置和修改，原始会话不受影响。建议先备份当前修改。</p>
+   <button class="solid" @click="restore">确认替换并刷新</button>
+  </div>
+  <div class="app-version">拾页 Shiye · 0.12.0</div>
+  <template v-if="hidden.length"><h4>已隐藏的会话</h4>
+   <button class="shelf-action" v-for="e in hidden" :key="e.id" @click="toggle('hidden',e.id)"><ArchiveRestore :size="16"/>显示 {{localTitle(e)}}</button>
+  </template>
+ </template>
+ <form v-else @submit.prevent="save">
+  <template v-if="mode==='项目设置'">
+   <button class="shelf-action export-md" type="button" :disabled="busy||exporting||!projectItems.length" @click="download"><Download :size="17"/>{{busy?'正在更新会话…':exporting?'正在打包…':'导出项目 Markdown · ZIP'}}</button>
+   <p>共 {{projectItems.length}} 个会话，每个会话一份文件。已隐藏的会话不导出。</p>
+   <p role="status" v-if="notice">{{notice}}</p>
+  </template>
+  <template v-if="mode==='会话设置'">
+   <div class="details">
+    <strong>{{current?.ids?.length}} 条消息 · {{current?.data.point?(health?.optionMessages?.length?'分页已核对，部分选项来自原始响应':'分页及控件已核对'):'未完成校验'}}</strong>
+    <template v-if="health">
+     <div v-if="health.date">最近采集　{{new Date(health.date).toLocaleString()}}</div>
+     <div>正文图片 {{health.images}} · 分支图片 {{health.branches}} · 图标 {{health.icons}}</div>
+     <div>附件已保存 {{health.saved}} / {{health.fileCount}}</div>
+     <div v-if="health.optionMessages?.length" class="caution">页面快照不完整。第 {{health.optionMessages.map((id:string)=>(current?.ids?.indexOf(id)??-1)+1).join('、')}} 条消息的选项由网络原文还原，实际回答请看用户消息。</div>
+     <div v-if="health.warning" class="caution">原页不可用 {{health.unavailable}} · 读取失败 {{health.failed}} · 待核对 {{health.missing}} · 附件缺项 {{health.fileCount-health.saved}} {{health.note?'· 资源待复核':''}}</div>
+    </template>
+   </div>
+   <button class="shelf-action export-md" type="button" :disabled="busy||exporting" @click="download"><Download :size="17"/>{{busy?'正在更新会话…':exporting?'正在生成…':'导出 Markdown'}}</button>
+   <p role="status" v-if="notice">{{notice}}</p>
+  </template>
+  <label>名称<input required maxlength="180" autofocus v-model="name"/></label>
+  <div v-if="mode==='会话设置'" class="project-field">所属项目<Picker label="所属项目" v-model="group" :options="[{value:'',label:'未分组'},...layout.projects.map(p=>({value:p.id,label:p.name}))]"/></div>
+  <p v-if="mode==='会话设置'">仅修改本地显示。隐藏后可在「本地数据」中恢复。</p>
+  <p v-if="mode==='项目设置'">解散项目后，项目中的会话会移至未分组。</p>
+  <template v-if="mode==='会话设置'">
+   <button type="button" class="remove-local" @click="deleting=!deleting">{{deleting?'取消移除':'从本地库移除…'}}</button>
+   <div v-if="deleting"><p>将移除浏览器中的会话与搜索索引。磁盘文件和个人设置保留。请确认已保留可恢复的原始包。</p><button type="button" class="solid" @click="erase">确认移除</button></div>
+  </template>
+  <footer><button v-if="mode==='会话设置'" type="button" @click="toggle('hidden',id);modal?.close()">从侧栏隐藏</button>
+  <button v-if="mode==='项目设置'" type="button" @click="dissolve">解散项目</button><button class="solid">保存</button></footer>
+ </form>
+ <p v-if="error" role="alert">{{error}}</p>
+ </div>
+</dialog>
+</template>

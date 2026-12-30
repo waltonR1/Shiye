@@ -1,0 +1,67 @@
+{
+  "manifest_version": 3,
+  "name": "拾页 · 本地对话归档",
+  "version": "0.12.0",
+  "minimum_chrome_version": "116",
+  "options_page": "viewer/index.html",
+  "description": "在本机保存 ChatGPT 对话，离线阅读、搜索、整理项目和导出 Markdown。",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "unlimitedStorage"
+  ],
+  "host_permissions": [
+    "https://images.openai.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "采集当前对话 · 其他页面打开离线查看器",
+    "default_icon": {
+      "16": "icons/16.png",
+      "24": "icons/24.png",
+      "32": "icons/32.png",
+      "48": "icons/48.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/c/*",
+        "https://chatgpt.com/g/*/c/*"
+      ],
+      "world": "MAIN",
+      "js": [
+        "file-response.js",
+        "observe-pages.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://chatgpt.com/c/*",
+        "https://chatgpt.com/g/*/c/*"
+      ],
+      "world": "ISOLATED",
+      "js": [
+        "files.js",
+        "file-panel.js",
+        "history.js",
+        "image-model.js",
+        "image-capture.js",
+        "checkpoint.js",
+        "capture.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "icons": {
+    "16": "icons/16.png",
+    "24": "icons/24.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "64": "icons/64.png",
+    "128": "icons/128.png"
+  }
+}
