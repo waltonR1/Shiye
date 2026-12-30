@@ -2,8 +2,8 @@
 
 ## 首次安装
 
-1. 使用 Chrome 116 或更高版本。选择 `Shiye-0.12.0-chrome.zip`。源码 ZIP 供开发使用，需要先构建。
-2. 可在下载目录用 PowerShell 运行 `Get-FileHash .\Shiye-0.12.0-chrome.zip -Algorithm SHA256`，与随包提供的 `SHA256SUMS.txt` 比较。不同则停止安装。同源清单只能检查文件是否一致。
+1. 使用 Chrome 116 或更高版本。选择 `Shiye-0.12.0-chrome.zip`。GitHub 自动提供的两个 `Source code` 文件供开发使用，需要先构建。
+2. 可在下载目录用 PowerShell 运行 `Get-FileHash .\Shiye-0.12.0-chrome.zip -Algorithm SHA256`，与随包提供的 `SHA256SUMS.txt` 比较。不同则停止安装。清单只覆盖 Chrome 安装包。同源清单只能检查文件是否一致。
 3. 将 ZIP 完整解压到固定的空文件夹。打开 `chrome://extensions`，开启开发者模式，点击「加载已解压的扩展程序」，选中直接包含 `manifest.json` 的文件夹。不要直接双击 HTML。
 4. 从工具栏扩展菜单固定拾页。在普通网页点击图标或进入扩展详情的「扩展程序选项」。在查看器左下角选择一个专用归档目录，允许读写。请将它放在扩展和源码目录之外。
 

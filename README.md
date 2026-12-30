@@ -19,7 +19,7 @@
 
 ## 快速开始
 
-1. 解压 `Shiye-0.12.0-chrome.zip` 到固定位置。打开 `chrome://extensions`，开启开发者模式，加载包含 `manifest.json` 的目录。
+1. 从[发布页](https://github.com/waltonR1/Shiye/releases/latest)下载并解压 `Shiye-0.12.0-chrome.zip` 到固定位置。打开 `chrome://extensions`，开启开发者模式，加载包含 `manifest.json` 的目录。
 2. 在普通网页点击拾页，选择单独的本地归档目录，允许读写。
 3. 打开自己的 ChatGPT 对话，保存草稿，等回复结束后点击拾页。页面会重新加载并滚动。采集结束后检查保存和资源状态。
 4. 再次采集同一对话时，拾页会检查新增内容。离线阅读可从扩展的「扩展程序选项」进入。
@@ -62,9 +62,9 @@
 | `viewer/` | Vue 查看器、组件渲染、搜索、归档合并和导出 |
 | `scripts/`、`docs/` | 构建、核对、打包工具及使用文档 |
 | `output/capture-extension/` | 构建后可直接加载的扩展 |
-| `output/releases/` | 安装包 `*-chrome.zip`、开发用 `*-source.zip` 和 `SHA256SUMS.txt` |
+| `output/releases/` | Chrome 安装包 `Shiye-<版本号>-chrome.zip` 和 `SHA256SUMS.txt` |
 
-构建产物与依赖目录不进入 Git。发布前检查 Git 文件清单和两个 ZIP 的内容，勿把整个工作目录打包。普通用户只需下载 Chrome 安装包和校验清单。
+普通用户只需下载 Chrome 安装包和校验清单。`SHA256SUMS.txt` 仅校验同版本的 Chrome 安装包。开发者可在对应 Release 的 Assets 下选择 GitHub 自动生成的 `Source code (zip)` 或 `Source code (tar.gz)`，解压后按下方步骤构建。
 
 ## 从源码构建
 
@@ -76,7 +76,7 @@ npm test
 npm run release
 ```
 
-可直接加载 `output/capture-extension`。两个 ZIP 和 SHA-256 清单位于 `output/releases`。安装扩展选 chrome 包，开发选 source 包。源码包使用显式文件清单，增删模块时请同步检查 `scripts/release.mjs`。
+构建完成后可直接加载 `output/capture-extension`。`npm run release` 仅在本地生成安装包和校验清单。发布前核对标签对应的 Git 文件清单和安装包内容，排除私人数据。只将当前版本的 `Shiye-<版本号>-chrome.zip` 和 `SHA256SUMS.txt` 上传到 Release，源码由 GitHub 根据标签提供。
 
 前端使用 Vue 3、TypeScript 和 Vite。已有图标可直接构建。重新生成图标与浏览器测试需先安装 Playwright 对应的 Chromium。
 
