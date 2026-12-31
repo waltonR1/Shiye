@@ -1,17 +1,18 @@
 {
   "manifest_version": 3,
   "name": "拾页 · 本地对话归档",
-  "version": "0.14.0",
+  "version": "0.16.1",
   "minimum_chrome_version": "116",
   "options_page": "viewer/index.html",
-  "description": "在本机保存 ChatGPT 对话，离线阅读、搜索、整理项目和导出 Markdown。",
+  "description": "在本机保存 ChatGPT 和 DeepSeek 对话，离线阅读、搜索、整理项目和导出 Markdown。",
   "permissions": [
     "activeTab",
     "scripting",
     "unlimitedStorage"
   ],
   "host_permissions": [
-    "https://images.openai.com/*"
+    "https://images.openai.com/*",
+    "https://files.deepseeksvc.com/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -45,6 +46,7 @@
       ],
       "world": "ISOLATED",
       "js": [
+        "platforms.js",
         "files.js",
         "file-panel.js",
         "history.js",
@@ -52,6 +54,28 @@
         "image-capture.js",
         "checkpoint.js",
         "capture.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://chat.deepseek.com/a/chat/s/*"
+      ],
+      "world": "MAIN",
+      "js": [
+        "deepseek-observe.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://chat.deepseek.com/a/chat/s/*"
+      ],
+      "world": "ISOLATED",
+      "js": [
+        "platforms.js",
+        "deepseek-model.js",
+        "deepseek-capture.js"
       ],
       "run_at": "document_start"
     }

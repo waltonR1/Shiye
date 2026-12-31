@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import ArchiveManager from './ArchiveManager.vue'
+import {platformName} from './archive-model.mjs'
 import Picker from './Picker.vue'
 import {computed,ref} from 'vue'
 import {Search,Folder,FolderOpen,FolderPlus,Ellipsis,Settings2,ChevronDown,ChevronRight,FileText,Download,Upload,X,PanelLeftClose,HardDrive,FolderSync,FolderInput,ArchiveRestore} from '@lucide/vue'
 import {layout,localTitle,change,backup,inspectBackup,replaceBackup} from './personal'
-type Item={id:string,ids?:string[],data:{title:string,health?:any,point?:unknown}}
+type Item={id:string,ids?:string[],data:{title:string,platform?:string,health?:any,point?:unknown}}
 const props=defineProps<{embedded:boolean,folder:string,busy:boolean,items:Item[],active:string,remove:(id:string)=>Promise<void>,exportMarkdown:(id:string,ids?:string[],name?:string)=>Promise<string>}>()
 const emit=defineEmits<{connect:[change?:boolean,rescan?:boolean],select:[id:string],close:[],search:[]}>()
-const version=(globalThis as any).chrome?.runtime?.getManifest?.().version||'0.14.0'
+const version=(globalThis as any).chrome?.runtime?.getManifest?.().version||'0.16.1'
 const connected=computed(()=>props.folder.startsWith('已连接'))
 const manual=props.embedded&&typeof Reflect.get(window,'showDirectoryPicker')!=='function'
 const statusLabel=computed(()=>!props.embedded?'本地预览':manual?'手动导入':connected.value?'目录已连接':props.folder.startsWith('重新')?'重新授权目录':'选择归档目录')
@@ -147,7 +148,9 @@ function restore(){
   </template>
   <template v-if="mode==='会话设置'">
    <div class="details">
-    <strong>{{current?.ids?.length}} 条消息 · {{current?.data.point?(health?.optionMessages?.length?'分页已核对，部分选项来自原始响应':'分页及控件已核对'):'未完成校验'}}</strong>
+    <div>来源平台　{{platformName(current?.data.platform)}}</div>
+    <strong v-if="current?.data.platform==='deepseek'">{{current?.ids?.length}} 条消息 · 当前分支已核对 · 其他分支记录 {{health?.otherRecords||0}}</strong>
+    <strong v-else>{{current?.ids?.length}} 条消息 · {{current?.data.point?(health?.optionMessages?.length?'分页已核对，部分选项来自原始响应':'分页及控件已核对'):'未完成校验'}}</strong>
     <template v-if="health">
      <div v-if="health.date">最近采集　{{new Date(health.date).toLocaleString()}}</div>
      <div>正文图片 {{health.images}} · 分支图片 {{health.branches}} · 图标 {{health.icons}}</div>

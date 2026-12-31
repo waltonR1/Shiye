@@ -3,7 +3,7 @@ export type Project={id:string,name:string}
 export type Layout={projects:Project[], assignments:Record<string,string>, names:Record<string,string>, folded:string[], hidden:string[], sources:Record<string,string>}
 const key='archive.layout.v1'
 const empty=():Layout=>({projects:[],assignments:{},names:{},folded:[],hidden:[],sources:{}})
-const safeId=(s:unknown)=>typeof s==='string'&&/^[\w-]{1,160}$/.test(s)&&!(s in Object.prototype)
+const safeId=(s:unknown)=>typeof s==='string'&&/^(?:[a-z][a-z0-9-]{0,39}\.)?[\w-]{1,160}$/.test(s)&&!(s in Object.prototype)
 const nameOk=(s:unknown)=>typeof s==='string'&&!!s.trim()&&s.length<=180
 function valid(x:Layout){
  return x&&Array.isArray(x.projects)&&x.projects.every(p=>safeId(p.id)&&nameOk(p.name))&&

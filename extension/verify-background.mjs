@@ -23,7 +23,7 @@ try{
      return {}
    }}}
  })
- for(const f of ['file-response.js','observe-pages.js','history.js','files.js','file-panel.js','image-model.js','image-capture.js','capture.js']){
+ for(const f of ['file-response.js','observe-pages.js','history.js','files.js','file-panel.js','image-model.js','image-capture.js','platforms.js','capture.js']){
    await page.addScriptTag({content:(await readFile(new URL(f,import.meta.url),'utf8')).replace("mode:'closed'","mode:'open'")});
  }
 
@@ -48,6 +48,8 @@ try{
  const raw=JSON.parse(await readFile(await (await pending).path(),'utf8'));
 
 
+ assert.equal(raw.platform,'chatgpt')
+ assert.equal(raw.archiveVersion,1)
  assert.deepEqual(raw.completion.repair.edges,['b'])
  assert.deepEqual(raw.missingSnapshots,[])
  assert.deepEqual(raw.networkOnly,['unmounted'])

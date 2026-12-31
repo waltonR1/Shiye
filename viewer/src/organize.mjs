@@ -1,5 +1,4 @@
-import {importConversation} from './import-capture.mjs'
-import {indexCapture,mergeDelta,health} from './increment.mjs'
+import {registry,inspectArchive,loadArchive} from './archive-model.mjs'
 import {verifiedBytes} from './attachments.mjs'
 
 const fullName=/^capture-[a-f0-9]{64}\.json$/
@@ -32,16 +31,21 @@ async function checkedFile(item){
 async function read(item,id){
   const file=await checkedFile(item)
   const r=JSON.parse(await file.text())
-  check(r.conversationId===id&&(item.full?r.version===3:r.version===4&&r.kind==='archive-delta-v1'),'会话或格式异常')
+  const meta=inspectArchive(r)
+  check(meta.id===id&&meta.type===(item.full?'full':'delta'),'会话或格式异常')
   return r
 }
 // Ignore only capture diagnostics. Never ignore message, DOM, file or selection changes.
-function content(r){
-  const {collectorVersion,startedAt,exportedAt,trace,completion,compaction,...body}=r
-  return [completion?.state,body]
+function maintenance(raw){
+  const m=registry.adapter(inspectArchive(raw).platform).maintenance
+  check(m,'此平台暂不支持归档整理')
+  return m
 }
 export async function equivalent(dir,raw){
-  const full=raw.version===3
+  const full=inspectArchive(raw).type==='full'
+  const hooks=registry.adapter(inspectArchive(raw).platform).maintenance
+  if(!hooks)return
+  const {content,canReplace}=hooks
   const items=(await inventory(dir)).filter(i=>i.full===full)
   if(!items.length)return
   const signature=await digest(encode(JSON.stringify(content(raw))))
@@ -50,9 +54,7 @@ export async function equivalent(dir,raw){
       const prior=await read(item,dir.name)
       if(signature===await digest(encode(JSON.stringify(content(prior)))))return item.handle.getFile()
       // A repeat with fewer resources must not displace the richer independent copy.
-      if(full&&same(prior.network.orderedIds,raw.network.orderedIds)&&
-         same(prior.network.visibleIds,raw.network.visibleIds)&&same(prior.pages,raw.pages)){
-        covers(raw,prior,rowIndex(prior))
+      if(full&&canReplace?.(raw,prior)){
         const previous=await rebuild(prior)
         const current=await rebuild(raw)
         const richer=['saved','images','branches','icons'].some(k=>previous.health[k]>current.health[k])
@@ -62,67 +64,17 @@ export async function equivalent(dir,raw){
   }
 }
 export async function rebuild(raw){
-  const data=importConversation(raw)
-  await indexCapture(raw,data)
+  const data=await loadArchive(raw)
   check(data.point,'分页、消息或控件未通过校验')
   for(const m of data.messages)for(const f of m.files||[])if(f.status==='saved')await verifiedBytes(f)
-  data.health=health(raw,data)
   return data
-}
-const maps=['images','siteIcons','branchImages','snapshots','assets','slots','missing']
-const counts=['pending','rendered','unavailable','iconsSaved','iconsFound','extraSaved','extraFound','queries','found','saved','failures']
-const arrays=['networkOnly','missingSnapshots','missingControls','placeholders','files','attachments']
-const rows=r=>r.version===3?r.pages.flatMap(p=>p.messages):r.records
-const rowIndex=r=>new Map(rows(r).map(m=>[m.id,m]))
-// Keep every original network record. Only the cursor linking the two batches changes.
-function extend(base,d){
-  const first=d.records[0].id,last=d.records.at(-1).id
-  const previous=base.pages.find(p=>!p.before)
-  const page={id:base.conversationId,conversation_id:base.conversationId,title:d.title||previous.title,
-    current_node:last,before:null,messages:d.records,
-    page_info:{start_cursor:first,end_cursor:last,has_previous_page:true,has_next_page:false}}
-  const out={...base,exportedAt:d.exportedAt,completion:{state:[base,d].every(r=>r.completion.state==='coverage-only')?'coverage-only':'partial'},
-    pages:[page,...base.pages.map(p=>p!==previous?p:{...p,before:first,page_info:{...p.page_info,has_next_page:true}})]}
-  for(const k of maps){
-    const a=base[k]||{},b=d[k]||{}
-    for(const key of Object.keys(b))check(!Object.hasOwn(a,key)||same(a[key],b[key]))
-    out[k]={...a,...b}
-  }
-  for(const k of counts)out[k]=(base[k]||0)+(d[k]||0)
-  for(const k of arrays)out[k]=[...(base[k]||[]),...(d[k]||[])]
-  const h=archiveHistory(base.conversationId)
-  out.pages.forEach(h.add)
-  out.network=h.check()
-  check(out.network.complete,'合并分页不连续')
-  return out
-}
-function covers(old,next,index){
-  const ids=old.network.orderedIds,at=next.network.orderedIds.indexOf(ids[0])
-  check(at>=0&&same(ids,next.network.orderedIds.slice(at,at+ids.length)))
-  for(const row of rows(old))check(same(row,index.get(row.id)),'存在不同原文或分支')
-  for(const k of maps)for(const [id,value] of Object.entries(old[k]||{})){
-    const other=next[k]?.[id]
-    if(['images','branchImages','siteIcons'].includes(k)){
-      for(const [i,img] of value.entries()){
-        const newer=other?.[i]
-        check(newer&&(!img.data||img.data===newer.data),'存在独有图片或图标')
-        for(const key of ['label','host','refs','source','query','alt','width','height'])check(same(img[key],newer[key]))
-      }
-    }else if(k==='snapshots'){
-      check(other&&['text','dom','controls','styles','positions'].every(p=>same(value[p],other[p])),'存在不同快照或选态')
-    }else if(k!=='missing')check(same(value,other),'存在不同资源引用')
-  }
-  for(const file of old.files||[]){
-    const f=next.files?.find(x=>x.messageId===file.messageId&&x.name===file.name&&x.fileId===file.fileId)
-    check(f&&(same(f,file)||f.status==='saved'&&(file.status!=='saved'||f.sha256===file.sha256&&f.bytes===file.bytes)),'存在独有附件版本')
-  }
-  for(const ref of old.attachments||[])check(next.attachments?.some(x=>same(x,ref)),'存在独有附件引用')
 }
 async function plan(dir,items,combine){
   const full=[],deltas=[]
   for(const item of items){
     const r=await read(item,dir.name)
-    const entry={...item,n:r.network.orderedIds.length,t:Date.parse(r.exportedAt)||0,base:r.baseKey,next:r.nextKey}
+    const meta=inspectArchive(r)
+    const entry={...item,n:meta.orderedIds.length,t:Date.parse(meta.exportedAt)||0,base:meta.baseKey,next:meta.nextKey}
     if(item.full)full.push(entry)
     else deltas.push(entry)
   }
@@ -130,12 +82,12 @@ async function plan(dir,items,combine){
   full.sort((a,b)=>b.n-a.n||b.t-a.t)
   const head=full[0]
   let raw=await read(head,dir.name),data=await rebuild(raw)
+  const {rowIndex,covers,prefixPoint,content,extend}=maintenance(raw)
   const index=rowIndex(raw),discard=[]
-  const visible=new Set(raw.network.visibleIds)
   for(const item of full.slice(1)){
     const old=await read(item,dir.name)
     const previous=await rebuild(old)
-    check(same(old.network.visibleIds,raw.network.visibleIds.slice(0,old.network.visibleIds.length)))
+    check(same(inspectArchive(old).visibleIds,inspectArchive(raw).visibleIds.slice(0,previous.messages.length)))
     check(previous.projectId===data.projectId&&previous.title===data.title&&same(previous.point.records,data.point.records.slice(0,item.n)))
     covers(old,raw,index)
     discard.push(item)
@@ -144,14 +96,13 @@ async function plan(dir,items,combine){
   const pending=[]
   for(const item of deltas){
     const d=await read(item,dir.name)
-    const pos=data.point.records.findIndex(([id])=>id===d.records[0]?.id)
+    const pos=data.point.records.findIndex(([id])=>id===inspectArchive(d).orderedIds[0])
     if(pos<0){pending.push(item);continue}
     covers(d,raw,index)
-    const prefix=raw.network.orderedIds.slice(0,pos)
-    const point=await archiveCheckpoint.build(dir.name,prefix.map(id=>index.get(id)),prefix.filter(id=>visible.has(id)))
-    check(point.key===d.baseKey&&same(d.network.visibleIds,d.network.orderedIds.filter(id=>visible.has(id))))
-    const part=await mergeDelta({...data,point,messages:[]},d)
-    check(part.point.key===d.nextKey&&same(part.point.records,data.point.records.slice(0,pos+item.n)))
+    const point=await prefixPoint(raw,d,pos,index)
+    const prefixIds=new Set(point.records.map(([id])=>id))
+    const part=await loadArchive(d,{...data,point,records:data.records.slice(0,pos),messages:data.messages.filter(m=>prefixIds.has(m.id))})
+    check(part.point.key===item.next&&same(part.point.records,data.point.records.slice(0,pos+item.n)))
     discard.push(item)
   }
   const chain=[]
@@ -165,14 +116,14 @@ async function plan(dir,items,combine){
       check(same(content(d),content(await read(other,dir.name))),'增量分支或资源冲突')
       discard.push(other)
     }
-    data=await mergeDelta(data,d)
+    data=await loadArchive(d,data)
     chain.push(item)
     if(combine)raw=extend(raw,d)
   }
   if(combine&&chain.length){
     raw.compaction={version:1,inputs:[head,...chain].map(i=>i.name)}
     const verified=await rebuild(raw)
-    check(verified.projectId===data.projectId&&verified.point.key===data.point.key&&verified.title===data.title&&same(verified.messages,data.messages),'合并结果与逐包恢复不一致')
+    check(verified.projectId===data.projectId&&verified.point.key===data.point.key&&verified.title===data.title&&same(verified.records,data.records)&&same(verified.messages,data.messages),'合并结果与逐包恢复不一致')
     const text=JSON.stringify(raw),bytes=encode(text)
     const name='capture-'+await digest(bytes)+'.json'
     return {discard:[...discard,...chain.reverse(),head],text,name,size:bytes.length,key:data.point.key}

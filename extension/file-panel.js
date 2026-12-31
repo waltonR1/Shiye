@@ -222,7 +222,7 @@ function filePanel(shadow,h,id,here,halt,running){
   };
   save.onclick=()=>{
     const a=document.createElement('a');
-    const pkg={kind:'archive-files-v1',conversationId:id,files:[...files.values()].filter(f=>f.status!=='missing')};
+    const pkg={platform:'chatgpt',archiveVersion:1,kind:'archive-files-v1',conversationId:id,files:[...files.values()].filter(f=>f.status!=='missing')};
     a.href=URL.createObjectURL(new Blob([JSON.stringify(pkg)],{type:'application/json'}));
     a.download='attachments-'+id+'-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
   };

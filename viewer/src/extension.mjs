@@ -1,3 +1,4 @@
+import {inspectArchive,validKey} from './archive-model.mjs'
 import {organize,equivalent} from './organize.mjs'
 import '../../extension/local.js';
 
@@ -35,7 +36,7 @@ async function restoreLocked(importFiles,lookup,incremental){
   const errors=[]
   let count=0
   for await(const folder of dir.values()){
-    if(folder.kind!=='directory'||!/^\w[\w-]{0,127}$/.test(folder.name))continue
+    if(folder.kind!=='directory'||!validKey(folder.name))continue
     try{
       const packages=[]
       if(incremental&&!await lookup(folder.name))continue
@@ -46,15 +47,15 @@ async function restoreLocked(importFiles,lookup,incremental){
           const file=await f.getFile()
           if(!file.name.includes(await hash(await file.arrayBuffer())))throw Error('校验失败')
           const raw=JSON.parse(await file.text())
-          if(raw.conversationId!==folder.name)throw Error('会话不一致')
-          const full=raw.version===3
-          if(!full&&raw.kind!=='archive-delta-v1')throw Error('版本未知')
-          if(raw.missingSnapshots?.length||full&&!raw.network?.complete)throw Error('缺少消息或控件')
-          packages.push({file,full,t:Date.parse(raw.exportedAt)||0,n:raw.network.visibleIds.length,base:raw.baseKey,next:raw.nextKey,ids:raw.network.orderedIds})
+          const meta=inspectArchive(raw),full=meta.type==='full'
+          if(meta.id!==folder.name||full!==f.name.startsWith('capture-'))throw Error('会话或文件类型不一致')
+          if(!meta.recoverable)throw Error('缺少消息或控件')
+          packages.push({file,full,t:Date.parse(meta.exportedAt)||0,n:meta.platform==='deepseek'?meta.orderedIds.length:meta.visibleIds.length,base:meta.baseKey,next:meta.nextKey,ids:meta.orderedIds})
         }catch(e){errors.push(f.name.slice(0,18)+'… '+e.message)}
       }
       if(!packages.length)continue
       let state=await lookup(folder.name),changed=false
+      if(state?.point&&folder.name.startsWith('deepseek.'))state={...state,n:state.point.records.length}
       const full=packages.filter(p=>p.full).sort((a,b)=>b.n-a.n||b.t-a.t)
       for(const p of full){
         if(state?.point&&p.n<state.n)continue
@@ -99,16 +100,17 @@ export async function migrateState(){
   return message;
 }
 async function saveFile(root,pkg,dedup){
-  if(!/^\w[\w-]{0,127}$/.test(pkg.id))throw Error('非法会话编号');
+  if(!validKey(pkg.id))throw Error('非法会话编号');
   const text=pkg.parts.join('');
   const raw=JSON.parse(text);
-  if(raw.conversationId!==pkg.id||await hash(new TextEncoder().encode(text))!==pkg.digest)throw Error('传输校验失败');
+  const meta=inspectArchive(raw)
+  if(!['full','delta'].includes(meta.type)||meta.id!==pkg.id||await hash(new TextEncoder().encode(text))!==pkg.digest)throw Error('传输校验失败');
   const dir=await root.getDirectoryHandle(pkg.id,{create:true});
   if(dedup){
     const prior=await equivalent(dir,raw)
     if(prior)return {file:prior,raw,reused:true}
   }
-  const name=(raw.kind==='archive-delta-v1'?'delta-':'capture-')+pkg.digest+'.json';
+  const name=(meta.type==='delta'?'delta-':'capture-')+pkg.digest+'.json';
   const handle=await dir.getFileHandle(name,{create:true});
   const prior=await handle.getFile();
   if(!prior.size){
@@ -195,7 +197,7 @@ export function legacySources(data,needed){
 async function legacyRows(data,rows,extract){
   const result=new Map()
   const needed=new Map(rows.map(m=>[m.id,m]))
-  if(!embedded||!needed.size||!/^\w[\w-]{0,127}$/.test(data.id))return result
+  if((data.platform??'chatgpt')!=='chatgpt'||!embedded||!needed.size||!validKey(data.id))return result
   try{
     const root=await read()
     if(!await allowed(root))return result
@@ -208,7 +210,7 @@ async function legacyRows(data,rows,extract){
       try{
         if(!file.name.includes(await hash(await file.arrayBuffer())))continue
         const raw=JSON.parse(await file.text())
-        if(raw.conversationId!==data.id)continue
+        if(inspectArchive(raw).id!==data.id)continue
         for(const row of raw.records||raw.pages.flatMap(p=>p.messages)){
           const m=needed.get(row.id)
           if(m&&row.author?.role===m.role&&
@@ -242,7 +244,7 @@ export async function manageArchive(preview){
     if(preview&&!await root.isSameEntry(preview.root))throw Error('目录已更换，请重新检查')
     const rows=[]
     for await(const dir of root.values()){
-      if(dir.kind!=='directory'||!/^\w[\w-]{0,127}$/.test(dir.name))continue
+      if(dir.kind!=='directory'||!validKey(dir.name))continue
       const old=preview?.rows.find(r=>r.id===dir.name)
       if(preview&&!old?.remove)continue
       const row=await organize(dir,{apply:!!preview,preview:old?.token})

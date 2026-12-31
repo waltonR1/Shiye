@@ -40,6 +40,8 @@ try {
  }else{
   await p.evaluate(async()=>{
    const root=await navigator.storage.getDirectory()
+   // Inspect the delta before compaction. The maintenance suite tests merging separately.
+   await archiveSetting('organizeOptions',{dedup:true,compact:false})
    window.showDirectoryPicker=async()=>root.getDirectoryHandle('demo',{create:true})
   })
   await p.locator('.storage-summary').click()
@@ -147,6 +149,7 @@ async function checkCapture(context,viewer,manual){
   await tab.waitForFunction(()=>document.getElementById('local-archive-capture-panel')?.dataset.finished==='true',null,{timeout:20000})
   if(step==='full')await viewer.getByRole('button',{name:'synthetic',exact:true}).click()
   await viewer.getByText(step==='full'?'参观美术馆':'傍晚散步',{exact:true}).first().waitFor()
+  await viewer.evaluate(()=>navigator.locks.request('archive-apply',()=>true))
   const files=await viewer.evaluate(async()=>{
    const dir=await (await (await navigator.storage.getDirectory()).getDirectoryHandle('demo')).getDirectoryHandle('synthetic')
    const names=[]

@@ -9,7 +9,8 @@ const manifest=JSON.parse(await fs.readFile(new URL('extension/manifest.json',ba
 await build({configFile:false,root:fileURLToPath(new URL('viewer/',base)),base:'./',plugins:[vue()],publicDir:false,
   build:{license:{fileName:'THIRD-PARTY.txt'},outDir:fileURLToPath(new URL('viewer/',out)),emptyOutDir:true}});
 for(const name of new Set(['manifest.json','outbox.js','local.js',manifest.background.service_worker,...manifest.content_scripts.flatMap(s=>s.js)])){
-  await fs.copyFile(new URL('extension/'+name,base),new URL(name,out));
+  const text=await fs.readFile(new URL('extension/'+name,base),'utf8');
+  await fs.writeFile(new URL(name,out),text.replaceAll('\r\n','\n'));
 }
 await fs.mkdir(new URL('icons/',out),{recursive:true});
 for(const icon of Object.values(manifest.icons))await fs.copyFile(new URL('extension/'+icon,base),new URL(icon,out));

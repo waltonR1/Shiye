@@ -1,19 +1,31 @@
 <p align="center"><img src="extension/icons/128.png" width="88" alt="拾页图标"></p>
 <h1 align="center">拾页 · Shiye</h1>
-<p align="center">把 ChatGPT 对话存到自己的电脑，断网也能继续阅读。</p>
+<p align="center">把 ChatGPT 和 DeepSeek 对话存到自己的电脑，断网也能继续阅读。</p>
 
 [安装和使用](docs/INSTALL.md) · [隐私说明](docs/PRIVACY.md) · [采集细节](scripts/PAGE-CAPTURE.md) · [后续计划](docs/ROADMAP.md)
 
-**0.14.0 · 桌面 Chrome 和 Edge · Brave 支持手动归档**　使用已登录的标签页采集，在扩展内按项目阅读、搜索和导出。无需本机服务或 AI API。
+**0.16.1 · 桌面 Chrome 和 Edge · Brave 支持手动归档**　使用已登录的标签页采集，在扩展内按项目阅读、搜索和导出。无需本机服务或 AI API。
 
 ![拾页浅色界面，使用虚构的读书会示例](docs/images/preview.png)
+
+## v0.16.1 更新
+
+- DeepSeek 个人会话支持离线阅读、搜索来源和引用跳转。若原站只返回缓存差量，拾页会提示待核对，避免把空响应当成完整历史。
+- 可下载已归档的上传文件，点击图片放大。原站只提供压缩图片时显示「仅预览」，下载名带 .preview。单个附件上限为 20 MiB。失效或受限的文件保留文件名与状态。
+- 顶栏可切换归档中已有的分支。单会话导出跟随当前查看的分支，项目导出和搜索使用采集时的分支。切换不会修改在线会话。
+- 从旧版升级时，先备份原始包和本地修改，关闭旧查看器，覆盖原扩展目录后重新加载。浏览器可能要求确认新增的 DeepSeek 站点和文件域权限。可在采集面板或「本地数据」核对版本。
+
+## 平台与兼容性
+
+当前可采集 ChatGPT 普通对话、项目对话及 DeepSeek 个人会话。0.15.0 引入[平台适配器和统一归档模型](docs/PLATFORMS.md)，会话设置中可查看来源。旧归档无需转换，原会话编号、增量位置和个人修改继续沿用。Claude 和 Gemini 尚未接入。
 
 ## 点击工具栏图标会发生什么？
 
 | 当前页面 | 点击拾页 |
 | --- | --- |
 | 已打开的 ChatGPT 普通对话或项目对话（路径以 `/c/会话ID` 结尾） | 刷新当前页并采集这条会话。已有进度时优先增量更新。 |
-| ChatGPT 首页、项目列表或其他普通网页 | 打开离线查看器，已打开时切回该标签页。 |
+| DeepSeek 个人会话（chat.deepseek.com/a/chat/s/会话ID） | 刷新读取完整历史，校验后仅保存变化。支持正文、思考过程、搜索来源、分支切换及上传附件。部分图片仅提供预览。 |
+| DeepSeek 首页、ChatGPT 首页、项目列表或其他普通网页 | 打开离线查看器，已打开时切回该标签页。 |
 
 仅浏览对话不会启动采集。在对话页只想阅读归档时，可从扩展详情进入「扩展程序选项」。旧版本机查看器的迁移行为见[隐私说明](docs/PRIVACY.md)。
 
@@ -33,7 +45,7 @@
 
 1. 从[发布页](https://github.com/waltonR1/Shiye/releases/latest)下载对应版本的 `-chrome.zip` 并解压到固定位置。打开上表中的扩展管理页，开启开发者模式，加载包含 `manifest.json` 的目录。
 2. 在普通网页点击拾页，选择单独的本地归档目录，允许读写。若显示「手动导入」，跳过目录授权。
-3. 打开自己的 ChatGPT 对话，保存草稿，等回复结束后点击拾页。页面会重新加载并滚动。采集结束后检查保存和资源状态。手动模式请点击「导出当前结果」，保留 JSON 文件，在查看器中选择「导入会话」。
+3. 打开自己的 ChatGPT 或 DeepSeek 对话，保存草稿，等回复结束后点击拾页。页面会重新加载，ChatGPT 还会滚动补采。采集结束后检查保存和资源状态。手动模式请点击「导出当前结果」或 DeepSeek 的「导出采集包」，保留 JSON 文件，在查看器中选择「导入会话」。
 4. 自动模式再次采集同一对话时，拾页会检查新增内容。离线阅读可从扩展的「扩展程序选项」进入。
 
 > 原始包和个人设置需分别备份。请勿公开包含对话、图片、附件或本地修改的目录。
@@ -94,7 +106,7 @@
 | `output/capture-extension/` | 构建后可直接加载的扩展 |
 | `output/releases/` | 扩展安装包 `Shiye-<版本号>-chrome.zip` 和 `SHA256SUMS.txt` |
 
-普通用户只需下载 扩展安装包和校验清单。`SHA256SUMS.txt` 仅校验同版本的 扩展安装包。开发者可在对应 Release 的 Assets 下选择 GitHub 自动生成的 `Source code (zip)` 或 `Source code (tar.gz)`，解压后按下方步骤构建。
+普通用户只需下载扩展安装包和校验清单。`SHA256SUMS.txt` 仅校验同版本的扩展安装包。开发者可在对应 Release 的 Assets 下选择 GitHub 自动生成的 `Source code (zip)` 或 `Source code (tar.gz)`，解压后按下方步骤构建。
 
 ## 从源码构建
 
@@ -128,11 +140,11 @@ node viewer/verify-package.mjs output/capture-extension --browser=brave
 
 测试使用新的临时配置和合成数据。测试工具通过 CDP 加载解压包，需要浏览器支持 `Extensions.loadUnpacked`。
 
-运行 `npm test` 验证导出逻辑。构建后也可在具备 Playwright Chromium 的环境中用自己的文件运行以下断网测试。
+运行 `npm test` 验证平台适配、消息树、文件校验、增量合并和导出。构建后运行 `node extension/verify-deepseek.mjs` 和 `node extension/verify-deepseek-assets.mjs` 可用合成数据验证离线查看、附件与分支。构建后也可在具备 Playwright Chromium 的环境中用自己的文件运行以下断网测试。
 
 ```sh
 node viewer/verify-markdown.mjs <full.json> [delta1.json ...]
 node viewer/verify-capture.mjs <full.json> --embedded
 ```
 
-项目为独立工具，与 OpenAI 无隶属关系。网页变化可能影响采集结果。
+项目为独立工具，与 OpenAI、DeepSeek 均无隶属关系。网页变化可能影响采集结果。

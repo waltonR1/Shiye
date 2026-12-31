@@ -400,3 +400,13 @@ button { color: inherit; }
 .citation-links small{display:block;color:var(--muted);margin-top:4px}
 
 .archive-interruption{display:block;color:var(--muted);margin-top:14px;font-size:13px}
+
+.ds-evidence{margin:12px 0;border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:14px;padding:10px 15px;font-size:14px;overflow-wrap:anywhere}
+.ds-evidence summary{cursor:pointer;font-weight:550}
+.ds-evidence .prose,.ds-result p{opacity:.82}
+.ds-result{margin-top:12px}
+.ds-result p{margin:4px 0}
+.ds-result a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+
+.ds-result:focus{outline:2px solid currentColor;outline-offset:4px;border-radius:5px}
+.ds-results button,.prose button[data-ds-ref]{cursor:pointer;border:none;border-radius:9px;font:inherit;font-size:.75em;color:inherit;background:color-mix(in srgb,currentColor 10%,transparent);padding:0 5px;margin-inline:2px;vertical-align:super}

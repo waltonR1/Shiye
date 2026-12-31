@@ -76,7 +76,7 @@ export function markdown(data,extra=new Map()){
       const parts=m.details?.content?.parts
       body=Array.isArray(parts)?parts.map(p=>typeof p==='string'?p:'[归档注：非文本资源，详见原始包]').join('\n'):m.source
     }else{
-      body=m.networkOnly?(m.blocks?.map(blockText).join('\n\n').trim()||m.source):m.snapshotText||extra.get(m.id)||m.fallbackText
+      body=m.deepseek?m.source:m.networkOnly?(m.blocks?.map(blockText).join('\n\n').trim()||m.source):m.snapshotText||extra.get(m.id)||m.fallbackText
       const supplement=missingChoiceTail(m,body)
       if(supplement){body+=supplement;fallback++}
       if(!body?.trim()){
@@ -86,6 +86,11 @@ export function markdown(data,extra=new Map()){
       }
       if(m.interruption)lines.push('> 归档注：原回复生成中断，仅保留已返回的内容。','')
       else if(m.projection?.fallback)lines.push('> 归档注：组件内容中断或解析失败，请核对原始记录。','')
+    }
+    if(m.deepseek){
+      if(m.deepseek.thought)lines.push('### 思考过程','',m.deepseek.thought,'','### 回复','')
+      if(m.deepseek.sources.length)body+='\n\n### 搜索来源\n\n'+m.deepseek.sources.map(x=>[x.index!=null?'['+x.index+']':'-',x.title,x.url,x.snippet].filter(Boolean).join(' ')).join('\n\n')
+      if(m.deepseek.unsupported.length)lines.push('> 未完整还原 · '+m.deepseek.unsupported.join('、'),'')
     }
     for(const cite of m.fileCites||[]){
       if(!cite.links)lines.push('> 文件引用 · '+[cite.name,cite.range].filter(Boolean).join(' · ').replace(/[\r\n]/g,' '),'')
@@ -100,5 +105,5 @@ export function messageText(m){
  if(m.role!=='user'&&(m.role!=='assistant'||m.channel&&m.channel!=='final'))return ''
  const body=m.role==='user'?m.source:m.snapshotText||m.fallbackText||m.blocks?.map(blockText).join('\n')||m.source
  const tail=m.role==='assistant'?missingChoiceTail(m,m.snapshotText):''
- return [(body||'')+tail,...(m.files||[]).map(f=>f.name)].filter(Boolean).join('\n').replace(/\s+/g,' ')
+ return [(body||'')+tail,m.deepseek?.thought,...(m.deepseek?.sources||[]).map(s=>s.title+' '+s.snippet),...(m.files||[]).map(f=>f.name)].filter(Boolean).join('\n').replace(/\s+/g,' ')
 }

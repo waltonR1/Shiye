@@ -4,6 +4,11 @@ import {projectConversation,updateMessage} from './project-conversation.mjs';
 import {bindFiles} from './attachments.mjs';
 import '../../extension/image-model.js';
 
+export const visibleMessage=m=>
+    !m.metadata?.is_visually_hidden_from_conversation&&(m.author.role==='user'||
+    m.author.role==='assistant'&&(!m.channel||m.channel==='final')&&(!m.recipient||m.recipient==='all')&&
+    !['thoughts','reasoning_recap'].includes(m.content.content_type))
+
 // Only the server's cursor chain establishes order. Never import HTML as markup.
 function ordered(pack){
   const id=pack.conversationId;
@@ -33,10 +38,7 @@ function ordered(pack){
     seen.add(m.id);
   }
   if(map.size)throw Error('存在未连通的历史分页');
-  return {conversation:{id,title:latest.title||id},records:messages,messages:messages.filter(m=>
-    !m.metadata?.is_visually_hidden_from_conversation&&(m.author.role==='user'||
-    m.author.role==='assistant'&&(!m.channel||m.channel==='final')&&(!m.recipient||m.recipient==='all')&&
-    !['thoughts','reasoning_recap'].includes(m.content.content_type)))};
+  return {conversation:{id,title:latest.title||id},records:messages,messages:messages.filter(visibleMessage)};
 }
 
 function evidence(snapshot){

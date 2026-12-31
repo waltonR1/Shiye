@@ -1,13 +1,13 @@
 {
   "name": "shiye",
-  "version": "0.14.0",
+  "version": "0.16.1",
   "description": "拾页 · 本地对话归档与离线阅读",
   "private": true,
   "scripts": {
     "build": "npm run capture:prepare",
     "capture:prepare": "vue-tsc --noEmit -p viewer/tsconfig.json && node scripts/prepare-page-capture.mjs",
     "viewer:dev": "vite viewer",
-    "test": "node --test viewer/markdown.test.mjs viewer/organize.test.mjs",
+    "test": "node --test viewer/markdown.test.mjs viewer/organize.test.mjs viewer/platforms.test.mjs viewer/deepseek.test.mjs",
     "icons": "node scripts/icons.mjs",
     "release": "npm run build && node scripts/release.mjs"
   },

@@ -39,7 +39,7 @@ try{
  });
  await page.goto('https://chatgpt.com/c/'+id);
  await page.evaluate(()=>sessionStorage.setItem('local-archive-once','generic|'+Date.now()));
- for(const f of ['file-response.js','observe-pages.js','history.js','files.js','file-panel.js','image-model.js','image-capture.js','capture.js']){
+ for(const f of ['file-response.js','observe-pages.js','history.js','files.js','file-panel.js','image-model.js','image-capture.js','platforms.js','capture.js']){
    await page.addScriptTag({content:(await readFile(new URL(f,import.meta.url),'utf8')).replace("mode:'closed'","mode:'open'")});
  }
  await page.evaluate(async()=>{

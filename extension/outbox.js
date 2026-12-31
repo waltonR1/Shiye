@@ -23,7 +23,7 @@ async function deliver(digest){
 }
 async function receivePackage(m,sender){
   const key=sender.documentId;
-  if(!key||!/^\w[\w-]{0,127}$/.test(m.id)||!/^[a-f0-9]{64}$/.test(m.digest))throw Error();
+  if(!key||!shiyePlatforms.validKey(m.id)||!/^[a-f0-9]{64}$/.test(m.digest))throw Error();
   if(m.type==='archive-stage'){
     if(typeof m.part!=='string'||m.part.length>1024*1024||m.index>=256)throw Error();
     if(!m.index)transfers.set(key,{parts:[],id:m.id,digest:m.digest});
@@ -40,13 +40,11 @@ async function receivePackage(m,sender){
 }
 chrome.runtime.onMessage.addListener((m,sender,reply)=>{
   if(!sender.tab||sender.frameId!==0)return;
-  if(m?.type==='archive-receipt'&&sender.origin==='https://chatgpt.com'&&
-     new URL(sender.url).pathname.match(/\/c\/([\w-]+)\/?$/)?.[1]===m.id&&/^[a-f0-9]{64}$/.test(m.digest)){
+  if(m?.type==='archive-receipt'&&shiyePlatforms.accepts(sender,m.id)&&/^[a-f0-9]{64}$/.test(m.digest)){
     archiveSetting('receipt/'+m.digest).then(r=>reply(r||{pending:true}),()=>reply({pending:true}));
     return true;
   }
-  if(['archive-stage','archive-finish'].includes(m?.type)&&sender.origin==='https://chatgpt.com'&&
-    new URL(sender.url).pathname.match(/\/c\/([\w-]+)\/?$/)?.[1]===m.id){
+  if(['archive-stage','archive-finish'].includes(m?.type)&&shiyePlatforms.accepts(sender,m.id)){
     receivePackage(m,sender).then(reply,()=>reply({failed:true}));
     return true;
   }

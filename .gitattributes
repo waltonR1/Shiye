@@ -1,0 +1,9 @@
+# Stable input bytes for Vite asset names on Windows and Unix.
+*.vue text eol=lf
+*.css text eol=lf
+*.ts text eol=lf
+*.mjs text eol=lf
+*.html text eol=lf
+*.js text eol=lf
+*.json text eol=lf
+*.png binary

@@ -13,7 +13,7 @@ const index=fs.readFileSync(build+'viewer/index.html','utf8')
 const assets=Array.from(index.matchAll(/(?:href|src)="\.\/(assets\/[\w-]+\.(?:js|css|png))"/g),m=>'viewer/'+m[1])
 assert.equal(assets.length,3)
 const chrome=['manifest.json','local.js','outbox.js',manifest.background.service_worker,
- ...manifest.content_scripts.flatMap(x=>x.js),...Object.values(manifest.icons),
+ ...new Set(manifest.content_scripts.flatMap(x=>x.js)),...Object.values(manifest.icons),
  'viewer/index.html','viewer/THIRD-PARTY.txt',...assets]
 
 // GitHub provides the source archives from the tag. Only package runtime files.

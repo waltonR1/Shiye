@@ -10,19 +10,13 @@ import DslNode from './DslNode.vue';
 import {libraryStore} from './library';
 import {markdown,filename} from './markdown.mjs';
 import {forgetPoint,legacyText,legacySources,loadProjects,embedded,directoryStatus,chooseDirectory,restore,migrateState,commit,drain,listen} from './extension.mjs';
-import {importConversation,recoverInterrupted} from './import-capture.mjs';
-import {health,indexCapture,mergeDelta} from './increment.mjs';
+import {recoverInterrupted} from './import-capture.mjs';
+import {branchMessages,checkReplacement} from './deepseek-adapter.mjs'
+import {inspectArchive,loadArchive,retainResources,type ArchiveMeta,type Conversation,type Message,type DNode,type Block,type Citation} from './archive-model.mjs';
 import {withArchivedFile} from './file-citations.mjs'
-import {supplement,verifiedBytes,type Attachment} from './attachments.mjs';
+import {verifiedBytes,type Attachment} from './attachments.mjs';
 import {applyStateAction,projectConversation,updateMessage} from './project-conversation.mjs';
 
-type DNode = {type:string;tag?:string;attrs?:Record<string,unknown>;children?:DNode[];html?:string;value?:string;source?:string;reason?:string};
-type Block = {html:string}|{component:DNode}|{unresolved:DNode};
-type Citation={fileId?:string;start?:number;end?:number;links?:{title:string;url:string}[];name:string;ref:string;range:string;rows:{number:number;text:string}[];excerpt:string;status:string}
-type Message = {interruption?:string;fileCites?:Citation[];id:string;role:string;type:string;channel?:string;time?:number;blocks:Block[];source:string;questions:string[];files?:Attachment[];
-  media?:{src:string;alt:string}[];unmatched?:boolean;fallbackText?:string;
-  thinkingLabel?:string;projection?:{fallback?:boolean;parseError?:string};details?:{content?:unknown;attachments?:{name:string;mime_type?:string}[]}};
-type Conversation = {health?:any;schemaVersion?:number;id?:string;title:string;projectId?:string;messages:Message[];point?:unknown};
 function publish(data:Conversation){
   if(embedded){if(data.point)void commit(data.point);return}
   if(data.point)window.dispatchEvent(new CustomEvent('archive-commit',{detail:JSON.stringify(data.point)}));
@@ -73,7 +67,31 @@ async function connect(change=false,rescan=false){
 
 const search=ref<InstanceType<typeof SearchDialog>>()
 const start=ref(0),end=ref(0),busy=ref(false)
-const total=computed(()=>library.value.find(e=>e.id===active.value)?.ids?.length||0)
+const branch=ref('')
+const branchPath=shallowRef<Message[]|null>(null)
+const branchChoices=computed(()=>(conversation.value?.branches||[]).map((value,i)=>({value,label:i?'分支 '+(i+1)+' · #'+value:'采集时 · #'+value})))
+async function switchBranch(leaf:string){
+ const entry=library.value.find(e=>e.id===active.value)
+ if(!entry||busy.value||leaf===branch.value)return
+ if(leaf===entry.data.branches?.[0])return select(entry.id)
+ const ticket=++selection
+ busy.value=true
+ try{
+  const {data}=await full(entry)
+  if(ticket!==selection)return
+  const path=branchMessages(data,leaf)
+  pauseReading()
+  branch.value=leaf
+  branchPath.value=path
+  start.value=Math.max(0,path.length-size)
+  end.value=path.length
+  conversation.value={...entry.data,messages:path.slice(start.value)}
+  await nextTick()
+  if(ticket===selection)window.scrollTo({top:document.documentElement.scrollHeight})
+ }catch{importError.value='无法切换分支，请检查归档是否完整。'}
+ finally{if(ticket===selection){busy.value=false;measure()}}
+}
+const total=computed(()=>branchPath.value?.length||library.value.find(e=>e.id===active.value)?.ids?.length||0)
 const size=12,cap=36
 let selection=0
 async function lookup(id:string){
@@ -102,6 +120,7 @@ async function select(id:string,target='',query=''){
   const from=Math.max(0,index-4),until=Math.min(entry.ids.length,Math.max(index+size,from+size))
   const v=await migrate(await (await libraryStore()).load(id,from,until,entry.revision) as Entry)
   if(ticket!==selection)return
+  branchPath.value=null;branch.value=v.data.branches?.[0]||''
   active.value=id
   try{localStorage.setItem('archive.active',id)}catch{}
   conversationError.value='';mobileSidebarOpen.value=false
@@ -139,7 +158,7 @@ async function extend(direction:number){
  const ticket=selection
  busy.value=true
  try{
-  const v=await migrate(await (await libraryStore()).load(entry.id,a,b,entry.revision) as Entry)
+  const v=branchPath.value?{data:{...entry.data,messages:branchPath.value.slice(a,b)}}:await migrate(await (await libraryStore()).load(entry.id,a,b,entry.revision) as Entry)
   if(ticket!==selection)return
   const old=anchor(),m=conversation.value.messages,add=v.data.messages
   let list=direction<0?[...add,...m]:[...m,...add]
@@ -182,6 +201,7 @@ async function exportMarkdown(id:string,group?:string[],name?:string){
  for(const head of heads){
   if(!head)throw Error('找不到会话，请刷新后重试。')
   const entry=await full(head)
+  if(!group&&head.id===active.value&&branchPath.value)entry.data.messages=branchMessages(entry.data,branch.value)
   const result=markdown(entry.data,await legacyText(entry.data))
   const prefix=group?String(files.length+1).padStart(3,'0')+' - ':''
   files.push({name:prefix+filename(localTitle(entry)),text:result.text})
@@ -205,7 +225,7 @@ async function refresh(id:string){
  library.value=[...(updated?[updated]:[]),...library.value.filter(e=>e.id!==id)]
  if(active.value!==id)return
  if(updated)return select(id)
- ++selection;pauseReading();conversation.value=null;active.value='';busy.value=false
+ ++selection;pauseReading();conversation.value=null;branchPath.value=null;active.value='';busy.value=false
  if(library.value.length)await select(library.value[0].id)
  else conversationError.value='请导入会话或从目录恢复。'
 }
@@ -213,6 +233,7 @@ function staleRadio(node:DNode & {_observed?:boolean,_original?:unknown}):boolea
   return (node.tag==='radio-group'&&!!node._observed&&node._original==null)||!!node.children?.some(staleRadio)
 }
 async function migrate(entry:Entry):Promise<Entry> {
+  if(entry.data.platform&&entry.data.platform!=='chatgpt')return entry
   const missing=entry.data.messages.filter(m=>m.role==='assistant'&&m.details?.content&&(
     (!m.fileCites&&/<filecite\b|\ue200genui\ue202/i.test(m.source))||
     (m.projection?.fallback&&!m.interruption&&m.fallbackText)))
@@ -262,31 +283,6 @@ async function migrate(entry:Entry):Promise<Entry> {
     return {...entry,data};
   } catch { return entry; }
 }
-function retainResources(old:any,next:any){
-  for(const f of old.files||[]){
-    if(f.status!=='saved')continue
-    const ref=next.files.find((n:any)=>n.fileId===f.fileId&&n.name===f.name)
-    if(!ref)next.files.push(f)
-    else if(ref.status!=='saved')Object.assign(ref,f)
-    else if(ref.sha256!==f.sha256)throw Error('同一附件版本内容不同，已保留原会话')
-  }
-  if(old.snapshotText&&!next.snapshotText)next.snapshotText=old.snapshotText
-  if(old.media?.length&&!next.media?.length)next.media=old.media
-  const a=old.interaction?.observed,b=next.interaction?.observed
-  if(!a||!b)return
-  let changed=false
-  for(const set of a.images||[]){
-    const target=b.images.find((g:any)=>g.key===set.key)
-    if(!target){b.images.push(set);changed=true;continue}
-    set.images.forEach((img:any,i:number)=>{
-      if(img&&!target.images[i]){target.images[i]=img;if(target.unavailable)target.unavailable[i]=false;changed=true}
-    })
-  }
-  for(const icon of a.icons||[])if(!b.icons.some((x:any)=>x.host===icon.host&&x.label===icon.label)){
-    b.icons.push(icon);changed=true
-  }
-  if(changed&&next.role==='assistant'&&!next.projection?.fallback)Object.assign(next,updateMessage(next,{}))
-}
 async function importLocal(event:Event) {
   const input=event.target as HTMLInputElement;
   const files=[...(input.files||[])];
@@ -301,47 +297,48 @@ async function importFiles(files:File[],automatic=false,background=false) {
   importing.value=true;
   importNote.value='';
   const errors:string[] = [];
-  const pending:{file:File;raw:any}[]=[];
+  const pending:{file:File;raw:any;meta:ArchiveMeta}[]=[]
   for(const file of files){
-    try{pending.push({file,raw:JSON.parse(await file.text())})}catch{errors.push(file.name+' · 无法读取 JSON')}
+    try{
+      const raw=JSON.parse(await file.text())
+      pending.push({file,raw,meta:inspectArchive(raw)})
+    }catch(e){errors.push(file.name+' · '+(e instanceof SyntaxError?'无法读取 JSON':e instanceof Error?e.message:'格式错误'))}
   }
-  const rank=(raw:any)=>raw?.kind==='archive-files-v1'?2:raw?.kind==='archive-delta-v1'?1:0;
-  pending.sort((a,b)=>rank(a.raw)-rank(b.raw));
+  const rank={legacy:0,full:0,delta:1,files:2}
+  pending.sort((a,b)=>rank[a.meta.type]-rank[b.meta.type])
   while(pending.length){
-    const i=rank(pending[0].raw)===1?pending.findIndex(({raw})=>raw.kind==='archive-delta-v1'&&
-      library.value.some(e=>e.id===raw.conversationId&&(e.data.point as {key?:string})?.key===raw.baseKey)):0;
-    const [{file,raw}]=pending.splice(Math.max(i,0),1);
+    const i=pending[0].meta.type==='delta'?pending.findIndex(({meta})=>meta.type==='delta'&&
+      library.value.some(e=>e.id===meta.id&&(e.data.point as {key?:string})?.key===meta.baseKey)):0
+    const [{file,raw,meta}]=pending.splice(Math.max(i,0),1)
     try {
-      let data:Conversation;
-      const delta=raw.kind==='archive-delta-v1';
-      if(raw.kind==='archive-files-v1'||delta){
-        const base=library.value.find(e=>e.id===raw.conversationId);
-        if(!base)throw Error('请先导入对应的会话采集包');
-        const loaded=await full(base)
-        data=delta?await mergeDelta(loaded.data,raw):supplement(loaded.data,raw)
-        if(data===loaded.data){if(!background)await select(base.id);importNote.value='这批消息已经导入';continue}
-      }else data=importConversation(raw) as Conversation;
-      if(!delta)for(const f of data.messages.flatMap(m=>m.files||[])){
+      const delta=meta.type==='delta'
+      const base=delta||meta.type==='files'?library.value.find(e=>e.id===meta.id):undefined
+      const prior=base?(await full(base)).data:undefined
+      const data=await loadArchive(raw,prior) as Conversation
+      if(data===prior){if(!background)await select(meta.id);importNote.value='这批消息已经导入';continue}
+      if(!delta&&meta.platform!=='deepseek')for(const f of data.messages.flatMap(m=>m.files||[])){
         if(f.status==='saved'&&crypto.subtle)try{await verifiedBytes(f)}catch{f.status='corrupt'}
       }
-      if(raw.version===3){
-        await indexCapture(raw,data)
-        data.health={...health(raw,data),digest:file.name}
+      if(meta.type==='full'&&meta.platform!=='deepseek'){
+        const files=data.messages.flatMap(m=>m.files||[])
+        data.health={...data.health,saved:files.filter(f=>f.status==='saved').length,digest:file.name}
       }
-      if(!data.point&&raw.version===3&&library.value.some(e=>e.id===data.id&&e.data.point))throw Error('分页或控件校验失败，已保留当前版本')
+      if(!data.point&&meta.type==='full'&&library.value.some(e=>e.id===data.id&&e.data.point))throw Error('分页或控件校验失败，已保留当前版本')
       if(automatic&&!data.point)throw Error('原始包已保存，消息或控件尚不完整');
       if(data.projectId)rememberSources({[data.id!]:data.projectId});
       const entry:Entry = {id:data.id!,data,featured:false};
       const old=library.value.find(item=>item.id===entry.id);
-      if(old && raw.kind!=='archive-files-v1'&&!delta){
+      if(old && meta.type!=='files'&&!delta){
         const previous=(await full(old)).data
-        if(previous.schemaVersion===3){
-          if(raw.version!==3||raw.missingSnapshots?.length||(!data.point&&raw.missingControls?.length)||
+        if((previous.platform??'chatgpt')!==meta.platform)throw Error('归档来源不一致')
+        if(meta.platform==='deepseek')checkReplacement(previous,data)
+        else if(previous.schemaVersion===3||previous.point){
+          if(meta.type!=='full'||!meta.recoverable||(!data.point&&meta.controlsMissing)||
             previous.messages.some((m,i)=>{
               const n=data.messages[i]
-              return !n||n.id!==m.id||n.role!==m.role||JSON.stringify(m.details?.content)!==JSON.stringify(n.details?.content)
+              return !n||n.id!==m.id||n.role!==m.role||(meta.platform!=='chatgpt'&&n.source!==m.source)||JSON.stringify(m.details?.content)!==JSON.stringify(n.details?.content)
             }))throw Error('历史记录不匹配或采集不全，已保留原会话')
-          previous.messages.forEach((m,i)=>retainResources(m,data.messages[i]))
+          previous.messages.forEach((m,i)=>retainResources(data.platform,m,data.messages[i]))
           const files=data.messages.flatMap(m=>m.files||[])
           data.health.saved=files.filter(f=>f.status==='saved').length
           data.health.fileCount=files.length
@@ -362,9 +359,10 @@ async function importFiles(files:File[],automatic=false,background=false) {
 }
 const changes=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('archive-updated'):null
 if(changes)changes.onmessage=e=>refresh(e.data)
-const fileStatus:Record<string,string>={protected:'疑似包含凭证，仅保留引用',ambiguous:'同一消息内同名，未确认版本',expired:'链接失效或文件已移除',denied:'访问受限',failed:'读取失败',unmounted:'未找到文件卡',oversize:'超出采集大小限制',corrupt:'文件校验失败',missing:'未采集本体',unconfirmed:'未确认下载结果'};
+const fileStatus:Record<string,string>={mismatch:'文件编号不符',path:'文件链接格式异常',protected:'疑似包含凭证，仅保留引用',ambiguous:'同一消息内同名，未确认版本',expired:'链接失效或文件已移除',denied:'访问受限',failed:'读取失败',unmounted:'未找到文件卡',oversize:'超出采集大小限制',corrupt:'文件校验失败',missing:'未采集本体',unconfirmed:'未确认下载结果'};
 const damaged=ref(new Set<Attachment>());
 function fileLabel(f:Attachment){
+  if(f.status==='saved'&&f.preview&&!damaged.value.has(f)&&crypto.subtle)return '仅预览 · 下载预览图'
   if(f.status==='saved'&&!crypto.subtle)return '无法校验，请用本机地址打开';
   return damaged.value.has(f)?fileStatus.corrupt:f.status==='saved'?((f.size||0)/1024).toFixed(1)+' KiB · 下载':fileStatus[f.status]||'未采集本体';
 }
@@ -374,7 +372,7 @@ async function downloadFile(f:Attachment){
     const bytes=await verifiedBytes(f);
     const a=document.createElement('a');
     a.href=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));
-    a.download=f.name.replace(/[\\/:*?"<>|\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g,'_');
+    a.download=(f.downloadName||f.name).replace(/[\\/:*?"<>|\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g,'_');
     a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href),60000);
   }catch{damaged.value.add(f)}
@@ -400,7 +398,7 @@ function bindLinks(el:HTMLElement,{value}:{value:Attachment[]|undefined}){
 const vFiles={mounted:bindLinks,updated:bindLinks};
 const canVerify=!!crypto.subtle;
 const displayed = computed(() => (conversation.value?.messages || []).filter(message =>
-  message.role === 'user' || (message.role === 'assistant' && (conversation.value?.schemaVersion===3||message.type === 'text') && (message.channel === 'final' || !message.channel))));
+  message.role === 'user' || (message.role === 'assistant' && (conversation.value?.modelVersion===1||conversation.value?.schemaVersion===3||message.type === 'text') && (message.channel === 'final' || !message.channel))));
 const scopeId = computed(() => conversation.value?.id || active.value || 'local');
 const live = shallowRef<Record<string,{blocks:Block[];state:Record<string,unknown>}>>({});
 function liveKey(messageId:string) {return JSON.stringify([scopeId.value,messageId]);}
@@ -475,7 +473,11 @@ function closeShelf(){if(matchMedia('(max-width:760px)').matches)mobileSidebarOp
 function measure(){below.value=end.value<total.value||document.documentElement.scrollHeight-innerHeight-scrollY>220}
 async function bottom(){
  const last=library.value.find(e=>e.id===active.value)?.ids?.at(-1)
- if(end.value<total.value&&last)await select(active.value,last)
+ if(branchPath.value&&conversation.value){
+  end.value=branchPath.value.length;start.value=Math.max(0,end.value-size)
+  conversation.value={...conversation.value,messages:branchPath.value.slice(start.value)}
+  await nextTick()
+ }else if(end.value<total.value&&last)await select(active.value,last)
  window.scrollTo({top:document.documentElement.scrollHeight})
 }
 const untrack=track()
@@ -486,6 +488,13 @@ const citation=shallowRef<Citation>()
 const citationDialog=ref<HTMLDialogElement>()
 async function interact(e:MouseEvent){
  const n=e.target as HTMLElement
+ const ref=n.closest<HTMLButtonElement>('button[data-ds-ref]')
+ if(ref){
+  const list=ref.closest('.turn')?.querySelector<HTMLDetailsElement>('details.ds-results')
+  const item=list?.querySelectorAll<HTMLElement>('.ds-result')[Number(ref.dataset.dsRef)]
+  if(list&&item){list.open=true;item.focus({preventScroll:true});item.scrollIntoView({block:'center'})}
+  return
+ }
  const chip=n.closest<HTMLElement>('button.ds-filecite')
  if(chip){
   e.preventDefault()
@@ -587,6 +596,7 @@ onMounted(async () => {
         </button>
         <button type="button" class="mobile-sidebar-toggle" aria-label="打开本地会话" @click="mobileSidebarOpen=!mobileSidebarOpen"><PanelLeftOpen :size="20"/></button>
         <strong>{{layout.names[active] || conversation?.title || '拾页'}}</strong>
+        <Picker v-if="branchChoices.length>1" compact class="branch-picker" label="切换分支" :disabled="busy" :model-value="branch" :options="branchChoices" @update:model-value="switchBranch"/>
         <Picker compact class="theme" label="主题" :model-value="theme" @update:model-value="setTheme" :options="[{value:'system',label:'跟随系统'},{value:'light',label:'浅色'},{value:'dark',label:'深色'}]"/>
         <button class="find-btn" aria-label="搜索当前会话" title="搜索当前会话 Ctrl+F" @click="search?.open(true)"><Search :size="18"/></button>
       </header>
@@ -603,6 +613,7 @@ onMounted(async () => {
               <div v-if="message.source" class="user-bubble"><div class="user-plain">{{message.source}}</div></div>
             </template>
             <template v-else>
+              <details v-if="message.deepseek?.thought" class="ds-evidence"><summary>思考过程</summary><div class="prose md-prose" v-html="message.deepseek.thoughtHtml"></div></details>
               <div v-if="message.thinkingLabel" class="thinking-label">{{message.thinkingLabel}}</div>
               <div v-if="message.projection?.fallback&&!message.interruption" class="archive-warning">组件未能完整解析。以下保留可读取的归档内容。</div>
               <div v-if="message.fallbackText" class="user-plain">{{message.fallbackText}}</div>
@@ -611,6 +622,15 @@ onMounted(async () => {
                 <DslNode v-else-if="'component' in block" :node="block.component" :scope-id="scopeId" :message-id="message.id"/>
                 <span v-else-if="'unresolved' in block" class="ds-unresolved" :title="block.unresolved.reason">〔动态内容未恢复〕</span>
               </template>
+              <details v-if="message.deepseek?.sources.length" class="ds-evidence ds-results">
+                <summary>搜索来源 · {{message.deepseek.sources.length}}</summary>
+                <div v-for="(source,i) in message.deepseek.sources" :key="i" tabindex="-1" class="ds-result">
+                  <span v-if="source.index!=null">[{{source.index}}] </span>
+                  <a v-if="source.url" :href="source.url" target="_blank" rel="noopener noreferrer">{{source.title}}</a><span v-else>{{source.title}}</span>
+                  <p>{{source.snippet}}</p>
+                </div>
+              </details>
+              <small v-if="message.deepseek?.unsupported.length" class="archive-warning">未完整还原 · {{message.deepseek.unsupported.join('、')}}</small>
               <small v-if="message.interruption" class="archive-interruption">原回复生成中断{{message.interruption==='client_stopped'?'（客户端停止）':''}}，仅显示已返回的内容。</small>
               <details v-if="(message.fallbackText||message.interruption)&&message.source" class="archive-tail"><summary>查看网络原文及中断位置</summary><pre>{{message.source}}</pre><small>归档原文到此结束</small></details>
               <small v-if="message.unmatched">本消息的图片候选，图位未确认</small>

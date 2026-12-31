@@ -67,7 +67,7 @@ async function openStore(){
   const {messages,...meta}=data
   const ids=messages.map((m:any)=>m.id)
   if(!ids.length||new Set(ids).size!==ids.length)throw Error('消息 ID 缺失或重复')
-  const head={id,ids,searchVersion:2,revision:crypto.randomUUID(),data:{id,title:data.title,schemaVersion:data.schemaVersion,
+  const head={id,ids,searchVersion:2,revision:crypto.randomUUID(),data:{id,title:data.title,branches:data.branches,platform:data.platform??"chatgpt",sourceId:data.sourceId??id,modelVersion:data.modelVersion,schemaVersion:data.schemaVersion,
     messages:[],projectId:data.projectId,point:data.point?{key:data.point.key}:undefined,health:data.health}}
   const rows=messages.map((m:any)=>({id:m.id,role:m.role,text:messageText(m)}))
   const tx=db.transaction(['catalog','turns','search','info','conversations'],'readwrite')

@@ -1,4 +1,4 @@
-if(typeof importScripts==='function')importScripts('local.js','outbox.js');
+if(typeof importScripts==='function')importScripts('platforms.js','local.js','outbox.js');
 chrome.action.onClicked.addListener(async tab=>{
   if(typeof tab.id!=='number') return;
   try {
@@ -12,26 +12,20 @@ chrome.action.onClicked.addListener(async tab=>{
       }});
       if(result)await archiveSetting('legacy',result);
     }
-    if(address.origin!=='https://chatgpt.com'||! /\/c\/[\w-]+\/?$/.test(address.pathname)){
+    const target=shiyePlatforms.resolve(address.href)
+    if(!target){
       await openViewer(true);
       await chrome.runtime.sendMessage({type:'archive-migrate'}).catch(()=>{});
       return;
     }
-    await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>{
-      const id=location.pathname.match(/\/c\/([\w-]+)\/?$/)?.[1];
-      const panel=document.getElementById('local-archive-capture-panel');
-      if(!id||panel&&panel.dataset.finished!=='true') return;
-      if(document.querySelector('[data-testid=stop-button]')||document.querySelector('#prompt-textarea')?.textContent.trim()){
-        alert('请先保留草稿并等待回复完成，再开始采集。');return;
-      }
-      sessionStorage.setItem('local-archive-once',id+'|'+Date.now());
-      location.reload();
-    }});
+    const nonce=crypto.randomUUID()
+    if(target.adapter.id==='deepseek')await archiveSetting('ds-click/'+tab.id,{id:target.id,nonce,at:Date.now()})
+    await chrome.scripting.executeScript({target:{tabId:tab.id},func:target.adapter.start,args:[target.sourceId,nonce]});
     await chrome.action.setBadgeText({tabId:tab.id,text:''});
     await chrome.action.setTitle({tabId:tab.id,title:'开始或查看本地采集'});
   } catch {
     await chrome.action.setBadgeText({tabId:tab.id,text:'!' });
-    await chrome.action.setTitle({tabId:tab.id,title:'请先打开已登录的 ChatGPT 对话，再点击扩展'});
+    await chrome.action.setTitle({tabId:tab.id,title:'请先打开已登录的受支持对话，再点击扩展'});
   }
 });
 
@@ -56,30 +50,93 @@ async function checkpoint(id,point){
     });
   }finally{db.close()}
 }
+
+// A one-shot ticket binds resource reads to the top-level document that started capture.
+const dsJobs=new Map()
+async function dsFile({fileId,path,image,size}){
+  if(typeof path!=='string'||path.length>8192||!/^\/(?:api\/)?file\?/.test(path))return {status:'path'}
+  const u=new URL('https://files.deepseeksvc.com/api'+path.replace(/^\/api\//,'/'))
+  const sameFile=value=>typeof value==='string'&&value.length>0&&(value===fileId||/^file-[a-f0-9-]{36}$/i.test(fileId)&&value===fileId.slice(5))
+  if(u.pathname!=='/api/file'||u.searchParams.getAll('file_id').length!==1||
+     !sameFile(u.searchParams.get('file_id')))return {status:'mismatch'}
+  if(!u.searchParams.has('state')||u.hash)return {status:'path'}
+  const limit=20*1024*1024
+  if(!image&&size>limit)return {status:'oversize'}
+  for(const mode of image?['r','p']:['r']){
+    u.searchParams.set('ty',mode)
+    const r=await fetch(u.href,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(20000)})
+    if(!r.ok||!r.body){
+      if(mode==='r'&&image&&[400,404,415,422].includes(r.status))continue
+      return {status:[404,410].includes(r.status)?'expired':[401,403].includes(r.status)?'denied':'failed'}
+    }
+    const reader=r.body.getReader()
+    let binary=''
+    for(;;){
+      const {done,value}=await reader.read()
+      if(done)break
+      if(binary.length+value.length>limit){await reader.cancel();return {status:'oversize'}}
+      for(let i=0;i<value.length;i+=16384)binary+=String.fromCharCode(...value.subarray(i,i+16384))
+    }
+    if(!binary.length||mode==='r'&&size>0&&binary.length!==size){
+      if(image&&mode==='r')continue
+      return {status:'corrupt'}
+    }
+    if(/eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}|Bearer\s+[\w.~-]{24,}|(?:accessToken|sessionToken|refresh_token|__Secure-next-auth\.session-token)[^\w]{1,20}[\w.-]{24,}/i.test(binary))return {status:'protected'}
+    const bytes=Uint8Array.from(binary,c=>c.charCodeAt(0))
+    let mime=''
+    if(image){
+      mime=binary.startsWith('\x89PNG\r\n\x1a\n')?'image/png':binary.startsWith('\xff\xd8\xff')?'image/jpeg':
+        /^GIF8[79]a/.test(binary)?'image/gif':/^RIFF[\s\S]{4}WEBP/.test(binary)?'image/webp':
+        binary.slice(4,12)==='ftypavif'?'image/avif':''
+      if(!mime){if(mode==='r')continue;return {status:'failed'}}
+    }
+    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')
+    return {status:'saved',bytes:btoa(binary),size:bytes.length,sha256,mime,preview:mode==='p'}
+  }
+  return {status:'failed'}
+}
 const imageTypes=new Set(['image/png','image/jpeg','image/webp','image/gif','image/avif']);
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
-  if(sender.frameId===0&&sender.tab&&message?.type==='archive-forget'&&sender.url===viewerUrl()&&/^[\w-]{1,128}$/.test(message.id)){
+  if(sender.frameId===0&&sender.tab&&message?.type==='archive-forget'&&sender.url===viewerUrl()&&shiyePlatforms.validKey(message.id)){
     checkpoint(message.id,null).then(reply,()=>reply({ok:false}));
     return true;
   }
   if(sender.frameId===0&&sender.tab&&message?.type==='archive-commit'&&sender.url===viewerUrl()){
     const p=message.point,valid=s=>typeof s==='string'&&/^[\w-]{1,128}$/.test(s);
-    if(!valid(p?.id)||!Array.isArray(p.records)||!p.records.length||p.records.length>100000||
+    if(!shiyePlatforms.validKey(p?.id)||!Array.isArray(p.records)||!p.records.length||p.records.length>100000||
        !Array.isArray(p.tail)||!p.tail.length||p.tail.length>2||!p.tail.every(valid)||
        !p.records.every(r=>Array.isArray(r)&&r.length===2&&valid(r[0])&&/^[0-9a-f]{64}$/.test(r[1]))||
        !/^[0-9a-f]{64}$/.test(p.key))return;
-    checkpoint(p.id,{id:p.id,records:p.records,tail:p.tail,key:p.key}).then(reply,()=>reply({ok:false}));
+    const extra=p.id.startsWith('deepseek.')&&/^[0-9a-f]{64}$/.test(p.titleHash)?{titleHash:p.titleHash}:{}
+    checkpoint(p.id,{id:p.id,records:p.records,tail:p.tail,key:p.key,...extra}).then(reply,()=>reply({ok:false}));
     return true;
   }
-  if(sender.frameId===0&&sender.tab&&message?.type==='archive-point'&&sender.origin==='https://chatgpt.com'&&
-     new URL(sender.url).pathname.match(/\/c\/([\w-]+)\/?$/)?.[1]===message.id&&message.id){
+  if(message?.type==='ds-file'&&sender.origin==='https://chat.deepseek.com'&&shiyePlatforms.accepts(sender,message.id)){
+    const job=dsJobs.get(sender.documentId)
+    if(!job||job.id!==message.id||job.until<Date.now())return
+    dsFile(message).then(reply,()=>reply({status:'failed'}))
+    return true
+  }
+  if(message?.type==='ds-click'&&shiyePlatforms.accepts(sender,message.id)&&sender.origin==='https://chat.deepseek.com'){
+    const k='ds-click/'+sender.tab.id
+    archiveSetting(k).then(async ticket=>{
+      const ok=!!ticket&&ticket.id===message.id&&ticket.nonce===message.nonce&&Date.now()-ticket.at<90000
+      if(ok){
+          await archiveSetting(k,null)
+          dsJobs.set(sender.documentId,{id:message.id,until:Date.now()+300000})
+          setTimeout(()=>dsJobs.delete(sender.documentId),300000)
+        }
+      reply(ok)
+    }).catch(()=>reply(false))
+    return true
+  }
+  if(message?.type==='archive-point'&&shiyePlatforms.accepts(sender,message.id)){
     checkpoint(message.id).then(reply,()=>reply({}));
     return true;
   }
   // Pace active collection jobs when Chrome batches page timers.
   // No tab activation, injection or navigation is performed by this request.
-  if(message?.type==='archive-step'&&sender.frameId===0&&sender.origin==='https://chatgpt.com'&&
-     sender.tab&&new URL(sender.url).pathname.match(/\/c\/([\w-]+)\/?$/)?.[1]===message.id&&message.id){
+  if(message?.type==='archive-step'&&shiyePlatforms.accepts(sender,message.id)){
     setTimeout(()=>reply({ok:true}),180);
     return true;
   }
