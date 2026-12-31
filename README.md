@@ -4,9 +4,30 @@
 
 [安装和使用](docs/INSTALL.md) · [隐私说明](docs/PRIVACY.md) · [采集细节](scripts/PAGE-CAPTURE.md) · [后续计划](docs/ROADMAP.md)
 
-**0.17.0 · 桌面 Chrome 和 Edge · Brave 支持手动归档**　使用已登录的标签页采集，在扩展内按项目阅读、搜索和导出。无需本机服务或 AI API。
+**0.18.0 · 桌面 Chrome 和 Edge · Brave 支持手动归档**　使用已登录的标签页采集，在扩展内按项目阅读、搜索和导出。无需本机服务或 AI API。
 
 ![拾页浅色界面，使用虚构的读书会示例](docs/images/preview.png)
+
+## v0.18.0 · 历史回复与分支阅读
+
+[下载安装包](https://github.com/waltonR1/Shiye/releases/download/v0.18.0/Shiye-0.18.0-chrome.zip) · [SHA256 校验文件](https://github.com/waltonR1/Shiye/releases/download/v0.18.0/SHA256SUMS.txt)
+
+在对话页点击图标，可选「采集当前对话」或「查看已保存会话」。查看本地归档不会刷新原页。
+
+- 在出现多个版本的消息下方切换。每个分叉单独记住选择，顶栏「采集时」回到最近采集的路径。离线选择不修改网站或原始包。
+- 搜索覆盖本地已收录的路径，公共消息只列一次。点击命中项可跳到对应分支。会话和项目默认按本地选择导出，也可选择「导出全部路径 · ZIP」。公共前文会保留在每份 Markdown 中。
+- DeepSeek 根据返回的父子关系重建。ChatGPT 全量采集会尝试打开「查看版本」，按消息 ID 保存站点返回的旧回复。已归档的不同路径可以合并。编辑后被替换且未返回的消息无法追溯。详见[版本预览和分支](docs/INSTALL.md#版本预览和分支)。
+- 同一增量起点可有多个后续。分支不一致时重新采集当前路径，校验通过后按消息 ID 合并。请保留所有分支的原始文件。
+
+### 已有会话如何补录旧回复？
+
+升级后，在原对话页选择「采集当前对话」，再选「重新全量采集」。日常增量只读取新增记录。即使多个回复文字完全相同，只要消息 ID 不同，拾页就会分别保留。旧版本的附件和控件状态可能不全。
+
+如果编辑较早的提问后网站新建了聊天，请分别采集两条会话。原站提供来源信息时，拾页会显示「接续自」，可跳到本地已归档的原会话。分享全部路径前，请检查旧版内容。
+
+### 离线阅读
+
+首次打开可直接选择归档目录或导入 JSON。阅读时，标题下方显示当前分支的消息数，侧栏显示各项目的可见会话数。「本地数据」分区显示目录状态、归档管理和个人备份。已有归档无需重新采集。
 
 ## v0.17.0 · 自动保存个人修改
 
@@ -26,7 +47,6 @@
 
 - DeepSeek 个人会话支持离线阅读、搜索来源和引用跳转。若原站只返回缓存差量，拾页会提示待核对，避免把空响应当成完整历史。
 - 可下载已归档的上传文件，点击图片放大。原站只提供压缩图片时显示「仅预览」，下载名带 .preview。单个附件上限为 20 MiB。失效或受限的文件保留文件名与状态。
-- 顶栏可切换归档中已有的分支。单会话导出跟随当前查看的分支，项目导出和搜索使用采集时的分支。切换不会修改在线会话。
 
 ## 平台与兼容性
 
@@ -36,11 +56,11 @@
 
 | 当前页面 | 点击拾页 |
 | --- | --- |
-| 已打开的 ChatGPT 普通对话或项目对话（路径以 `/c/会话ID` 结尾） | 刷新当前页并采集这条会话。已有进度时优先增量更新。 |
-| DeepSeek 个人会话（chat.deepseek.com/a/chat/s/会话ID） | 刷新读取完整历史，校验后仅保存变化。支持正文、思考过程、搜索来源、分支切换及上传附件。部分图片仅提供预览。 |
+| 已打开的 ChatGPT 普通对话或项目对话（路径以 `/c/会话ID` 结尾） | 选择采集后刷新当前页。已有进度时优先增量更新。 |
+| DeepSeek 个人会话（chat.deepseek.com/a/chat/s/会话ID） | 选择采集后刷新读取历史，校验后仅保存变化。支持正文、思考过程、搜索来源、分支切换及上传附件。部分图片仅提供预览。 |
 | DeepSeek 首页、ChatGPT 首页、项目列表或其他普通网页 | 打开离线查看器，已打开时切回该标签页。 |
 
-仅浏览对话不会启动采集。在对话页只想阅读归档时，可从扩展详情进入「扩展程序选项」。旧版本机查看器的迁移行为见[隐私说明](docs/PRIVACY.md)。
+仅浏览对话不会启动采集。在对话页可直接选择「查看已保存会话」。旧版本机查看器的迁移行为见[隐私说明](docs/PRIVACY.md)。
 
 ## 浏览器支持
 
@@ -58,7 +78,7 @@
 
 1. 从[发布页](https://github.com/waltonR1/Shiye/releases/latest)下载对应版本的 `-chrome.zip` 并解压到固定位置。打开上表中的扩展管理页，开启开发者模式，加载包含 `manifest.json` 的目录。
 2. 在普通网页点击拾页，选择单独的本地归档目录，允许读写。若显示「手动导入」，跳过目录授权。
-3. 打开自己的 ChatGPT 或 DeepSeek 对话，保存草稿，等回复结束后点击拾页。页面会重新加载，ChatGPT 还会滚动补采。采集结束后检查保存和资源状态。手动模式请点击「导出当前结果」或 DeepSeek 的「导出采集包」，保留 JSON 文件，在查看器中选择「导入会话」。
+3. 打开自己的 ChatGPT 或 DeepSeek 对话，保存草稿，等回复结束后点击拾页，选择「采集当前对话」。页面会重新加载，ChatGPT 还会滚动补采。采集结束后检查保存和资源状态。手动模式请点击「导出当前结果」或 DeepSeek 的「导出采集包」，保留 JSON 文件，在查看器中选择「导入会话」。
 4. 自动模式再次采集同一对话时，拾页会检查新增内容。离线阅读可从扩展的「扩展程序选项」进入。
 
 > 请备份整个授权目录。请勿公开包含对话、图片、附件或本地修改的目录。
@@ -89,7 +109,7 @@
 
 ## 归档文件与恢复
 
-首次采集通常生成一个 capture-摘要.json。以后有新增时每次生成一个 delta-摘要.json，无新增时不写包。重新全量采集会先检查是否已有可复用的包。图片和可下载附件包含在包中。补扫、失败或部分完成的包可能单独保留，请勿仅保留最后一个增量。目录下可选的 projects.json 是项目名称映射，不会每次生成。
+首次采集通常生成一个 capture-摘要.json。以后沿当前路径追加时通常生成一个 delta-摘要.json，无新增时不写包。重新全量采集会先检查是否已有可复用的包。图片和可下载附件包含在包中。补扫、失败或部分完成的包可能单独保留，请勿仅保留最后一个增量。目录下可选的 projects.json 是项目名称映射，不会每次生成。
 
 自动合并校验消息顺序、控件、版本和增量基点。原页不可用的图片或受保护的附件会标记为资源缺项，不阻止完整消息入库。新版本不会用缺失附件覆盖已有有效附件。已授权时启动会核对库中已有会话的磁盘增量。点击「检查并恢复会话」可检查完整包和增量链。损坏文件单独报告，其他会话继续处理。个人修改保存在根目录的 `shiye-state-a.json` 和 `shiye-state-b.json`，轮换写入，最多两份。
 
@@ -113,8 +133,12 @@
 
 | 位置 | 内容 |
 | --- | --- |
-| `extension/` | Chromium 扩展入口、采集与本地同步、图标和验证脚本 |
-| `viewer/` | Vue 查看器、组件渲染、搜索、归档合并和导出 |
+| `extension/` | Chromium 扩展入口、采集与本地同步、图标 |
+| `viewer/src/` | Vue 入口 main.ts 和主页面 App.vue |
+| `viewer/src/components/`、`styles/` | 页面组件与样式 |
+| `viewer/src/adapters/`、`archive/` | 平台适配、归档模型、导入和附件 |
+| `viewer/src/render/`、`storage/` | 消息渲染、交互解析、本地存储与增量合并 |
+| `viewer/tests/`、`extension/tests/` | 查看器与采集扩展的测试和验证脚本 |
 | `scripts/`、`docs/` | 构建、核对、打包工具及使用文档 |
 | `output/capture-extension/` | 构建后可直接加载的扩展 |
 | `output/releases/` | 扩展安装包 `Shiye-<版本号>-chrome.zip` 和 `SHA256SUMS.txt` |
@@ -138,8 +162,10 @@ npm run release
 ```sh
 npx playwright-core install chromium
 npm run icons
-node viewer/verify-package.mjs output/capture-extension
-node viewer/verify-personal.mjs
+node viewer/tests/verify-package.mjs output/capture-extension
+node viewer/tests/verify-personal.mjs
+node viewer/tests/verify-branches.mjs
+node extension/tests/verify-menu.mjs
 ```
 
 ## 测试
@@ -147,18 +173,18 @@ node viewer/verify-personal.mjs
 在已安装对应桌面浏览器的电脑上，可对同一构建目录分别执行以下命令。Brave 需先将环境变量 `BRAVE_PATH` 指向浏览器可执行文件。
 
 ```sh
-node viewer/verify-package.mjs output/capture-extension --browser=chrome
-node viewer/verify-package.mjs output/capture-extension --browser=msedge
-node viewer/verify-package.mjs output/capture-extension --browser=brave
+node viewer/tests/verify-package.mjs output/capture-extension --browser=chrome
+node viewer/tests/verify-package.mjs output/capture-extension --browser=msedge
+node viewer/tests/verify-package.mjs output/capture-extension --browser=brave
 ```
 
 测试使用新的临时配置和合成数据。测试工具通过 CDP 加载解压包，需要浏览器支持 `Extensions.loadUnpacked`。
 
-运行 `npm test` 验证平台适配、消息树、文件校验、增量合并和导出。构建后运行 `node extension/verify-deepseek.mjs` 和 `node extension/verify-deepseek-assets.mjs` 可用合成数据验证离线查看、附件与分支。构建后也可在具备 Playwright Chromium 的环境中用自己的文件运行以下断网测试。
+构建后可运行 `node viewer/tests/verify-versions.mjs` 和 `node viewer/tests/verify-branches.mjs` 验证历史版本采集及分支阅读。运行 `npm test` 验证平台适配、消息树、文件校验、增量合并和导出。构建后运行 `node extension/tests/verify-deepseek.mjs` 和 `node extension/tests/verify-deepseek-assets.mjs` 可用合成数据验证离线查看、附件与分支。构建后也可在具备 Playwright Chromium 的环境中用自己的文件运行以下断网测试。
 
 ```sh
-node viewer/verify-markdown.mjs <full.json> [delta1.json ...]
-node viewer/verify-capture.mjs <full.json> --embedded
+node viewer/tests/verify-markdown.mjs <full.json> [delta1.json ...]
+node viewer/tests/verify-capture.mjs <full.json> --embedded
 ```
 
 项目为独立工具，与 OpenAI、DeepSeek 均无隶属关系。网页变化可能影响采集结果。

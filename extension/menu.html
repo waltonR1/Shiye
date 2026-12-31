@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>拾页</title>
+<style>
+:root{color-scheme:light dark;font:14px system-ui,sans-serif}
+body{width:236px;margin:0;padding:10px;color:light-dark(#18181b,#eee);background:light-dark(#fff,#222)}
+header{display:flex;align-items:center;font-weight:600;gap:9px;padding:5px 9px 11px}
+button{display:block;width:100%;text-align:left;border:none;background:none;color:inherit;padding:11px;border-radius:10px;cursor:pointer;font:inherit}
+button:hover,button:focus-visible{background:light-dark(#f3f3fc,#373744)}
+small{display:block;opacity:.7;margin-top:4px;line-height:1.5}
+[hidden]{display:none}
+</style></head><body>
+<header><img alt="" src="icons/24.png" width="24" height="24">拾页</header>
+<button id="capture" hidden>采集当前对话<small>刷新页面并检查新增消息</small></button>
+<button id="view">查看已保存会话<small>打开本地归档，不刷新对话</small></button>
+<small role="alert"></small>
+<script src="platforms.js"></script><script src="menu.js"></script>
+</body></html>

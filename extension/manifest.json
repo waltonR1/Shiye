@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "拾页 · 本地对话归档",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "minimum_chrome_version": "116",
   "options_page": "viewer/index.html",
   "description": "在本机保存 ChatGPT 和 DeepSeek 对话，离线阅读、搜索、整理项目和导出 Markdown。",
@@ -18,7 +18,8 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "采集当前对话 · 其他页面打开离线查看器",
+    "default_popup": "menu.html",
+    "default_title": "拾页 · 采集或查看已保存会话",
     "default_icon": {
       "16": "icons/16.png",
       "24": "icons/24.png",
@@ -53,6 +54,7 @@
         "image-model.js",
         "image-capture.js",
         "checkpoint.js",
+        "versions.js",
         "capture.js"
       ],
       "run_at": "document_start"

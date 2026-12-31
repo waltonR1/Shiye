@@ -1,5 +1,5 @@
 if(typeof importScripts==='function')importScripts('platforms.js','local.js','outbox.js');
-chrome.action.onClicked.addListener(async tab=>{
+async function handleTab(tab,action,expected){
   if(typeof tab.id!=='number') return;
   try {
     const address=new URL(tab.url||'about:blank');
@@ -13,7 +13,8 @@ chrome.action.onClicked.addListener(async tab=>{
       if(result)await archiveSetting('legacy',result);
     }
     const target=shiyePlatforms.resolve(address.href)
-    if(!target){
+    if(action==='capture'&&(!target||expected!==target.id))throw Error('tab changed')
+    if(action==='view'||!target){
       await openViewer(true);
       await chrome.runtime.sendMessage({type:'archive-migrate'}).catch(()=>{});
       return;
@@ -22,12 +23,13 @@ chrome.action.onClicked.addListener(async tab=>{
     if(target.adapter.id==='deepseek')await archiveSetting('ds-click/'+tab.id,{id:target.id,nonce,at:Date.now()})
     await chrome.scripting.executeScript({target:{tabId:tab.id},func:target.adapter.start,args:[target.sourceId,nonce]});
     await chrome.action.setBadgeText({tabId:tab.id,text:''});
-    await chrome.action.setTitle({tabId:tab.id,title:'开始或查看本地采集'});
+    await chrome.action.setTitle({tabId:tab.id,title:'拾页 · 采集或查看已保存会话'});
   } catch {
     await chrome.action.setBadgeText({tabId:tab.id,text:'!' });
     await chrome.action.setTitle({tabId:tab.id,title:'请先打开已登录的受支持对话，再点击扩展'});
+    throw Error("operation failed")
   }
-});
+}
 
 // Extension-private storage. Only the local viewer can advance a checkpoint.
 async function checkpoint(id,point){
@@ -43,7 +45,7 @@ async function checkpoint(id,point){
       const store=tx.objectStore('points'),read=store.get(id);
       read.onsuccess=()=>{
         if(point===null)store.delete(id);
-        if(point&&(!read.result||read.result.records.length<=point.records.length)&&read.result?.key!==point.key)store.put(point,id);
+        if(point&&read.result?.key!==point.key)store.put(point,id);
       };
       tx.oncomplete=()=>resolve(point||point===null?{ok:true}:{point:read.result});
       tx.onabort=()=>reject(tx.error);
@@ -97,6 +99,14 @@ async function dsFile({fileId,path,image,size}){
 }
 const imageTypes=new Set(['image/png','image/jpeg','image/webp','image/gif','image/avif']);
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
+  if(message?.type==='shiye-menu'&&sender.url===chrome.runtime.getURL('menu.html')&&sender.id===chrome.runtime.id){
+    if(!['capture','view'].includes(message.action))return
+    chrome.tabs.get(message.tabId).then(tab=>{
+      if(!tab.active)throw Error('inactive')
+      return handleTab(tab,message.action,message.expected)
+    }).then(()=>reply({ok:true}),()=>reply({ok:false}))
+    return true
+  }
   if(sender.frameId===0&&sender.tab&&message?.type==='archive-forget'&&sender.url===viewerUrl()&&shiyePlatforms.validKey(message.id)){
     checkpoint(message.id,null).then(reply,()=>reply({ok:false}));
     return true;

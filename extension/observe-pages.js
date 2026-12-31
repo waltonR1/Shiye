@@ -42,6 +42,10 @@
     finally{clearTimeout(timeout);request=null;active=false;queue()}
   }
   function send(u,value,started,headers,source,options){
+    if(!stopped&&here()&&same(u)&&u.pathname.endsWith('/'+id+'/versions')&&Array.isArray(value)){
+      window.dispatchEvent(new CustomEvent('archive-versions',{detail:JSON.stringify({id,versions:value})}))
+      return true
+    }
     if(stopped||!here()||!same(u)||!Array.isArray(value?.messages)||!value.page_info||
        value.conversation_id&&value.conversation_id!==id)return false;
     const {messages,page_info,conversation_id,title,current_node,create_time,update_time}=value;

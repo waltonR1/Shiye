@@ -1,9 +1,8 @@
 import {createApp} from 'vue';
 import App from './App.vue';
-import './archive.css';
+import './styles/archive.css';
+import './styles/shelf.css';
+import './styles/controls.css';
+import './styles/local-data.css';
 
 createApp(App).mount('#app');
-
-import './shelf.css';
-
-import './controls.css';

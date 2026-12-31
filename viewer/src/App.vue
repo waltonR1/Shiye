@@ -1,23 +1,23 @@
 <script setup lang="ts">
-import {startPersonal,watchPersonal,flushPersonal,stateProblem,stateStatus} from './auto-personal'
-import {savePersonal} from './personal'
-import Picker from './Picker.vue'
+import {startPersonal,watchPersonal,flushPersonal,stateProblem,stateStatus} from './storage/auto-personal'
+import {savePersonal} from './storage/personal'
+import Picker from './components/Picker.vue'
 import {computed, watch, nextTick, onMounted, onUnmounted, provide, ref, shallowRef} from 'vue';
-import {zip} from './zip.mts'
-import SearchDialog from './Search.vue'
-import Shelf from './Shelf.vue';
-import {localTitle,rememberSources,track,pauseReading,resume,layout} from './personal';
-import {FileText, PanelLeftOpen, Plus, ArrowDown, X, Check, Search, Minus, PlusCircle, ChevronLeft, ChevronRight} from '@lucide/vue';
-import DslNode from './DslNode.vue';
-import {libraryStore} from './library';
-import {markdown,filename} from './markdown.mjs';
-import {forgetPoint,legacyText,legacySources,loadProjects,embedded,directoryStatus,chooseDirectory,restore,migrateState,commit,drain,listen} from './extension.mjs';
-import {recoverInterrupted} from './import-capture.mjs';
-import {branchMessages,checkReplacement} from './deepseek-adapter.mjs'
-import {inspectArchive,loadArchive,retainResources,type ArchiveMeta,type Conversation,type Message,type DNode,type Block,type Citation} from './archive-model.mjs';
-import {withArchivedFile} from './file-citations.mjs'
-import {verifiedBytes,type Attachment} from './attachments.mjs';
-import {applyStateAction,projectConversation,updateMessage} from './project-conversation.mjs';
+import {zip} from './storage/zip.mts'
+import SearchDialog from './components/Search.vue'
+import Shelf from './components/Shelf.vue';
+import {localTitle,rememberSources,track,pauseReading,resume,layout} from './storage/personal';
+import {FolderOpen, FileUp, FileText, PanelLeftOpen, Plus, ArrowDown, X, Check, Search, Minus, PlusCircle, ChevronLeft, ChevronRight} from '@lucide/vue';
+import DslNode from './components/DslNode.vue';
+import {libraryStore} from './storage/library';
+import {markdown,filename} from './render/markdown.mjs';
+import {forgetPoint,legacyText,legacySources,loadProjects,embedded,directoryStatus,chooseDirectory,restore,migrateState,commit,drain,listen} from './storage/extension.mjs';
+import {recoverInterrupted} from './archive/import-capture.mjs';
+import {combine,findBase,messageTree,selected,type Branched} from './archive/branches.mts'
+import {inspectArchive,loadArchive,type ArchiveMeta,type Conversation,type Message,type DNode,type Block,type Citation} from './archive/archive-model.mjs';
+import {withArchivedFile} from './render/file-citations.mjs'
+import {verifiedBytes,type Attachment} from './archive/attachments.mjs';
+import {applyStateAction,projectConversation,updateMessage} from './render/project-conversation.mjs';
 
 function publish(data:Conversation){
   if(embedded){if(data.point)void commit(data.point);return}
@@ -33,7 +33,10 @@ const mobileSidebarOpen = ref(false);
 const importError = ref('');
 const importNote = ref('');
 const importing = ref(false);
-const conversationError = ref('');
+const libraryReady=ref(false)
+const canChooseFolder=embedded&&typeof Reflect.get(window,'showDirectoryPicker')==='function'
+const connected=computed(()=>folder.value.startsWith('已连接'))
+const emptyImport=ref<HTMLInputElement>()
 const folder=ref('选择归档目录'),migration=ref(''),saving=ref(false),syncNote=ref('');
 let noticeTimer:number|undefined;
 function notifySync(text:string,temporary=false){
@@ -72,29 +75,15 @@ async function connect(change=false,rescan=false){
 
 const search=ref<InstanceType<typeof SearchDialog>>()
 const start=ref(0),end=ref(0),busy=ref(false)
-const branch=ref('')
 const branchPath=shallowRef<Message[]|null>(null)
-const branchChoices=computed(()=>(conversation.value?.branches||[]).map((value,i)=>({value,label:i?'分支 '+(i+1)+' · #'+value:'采集时 · #'+value})))
-async function switchBranch(leaf:string){
- const entry=library.value.find(e=>e.id===active.value)
- if(!entry||busy.value||leaf===branch.value)return
- if(leaf===entry.data.branches?.[0])return select(entry.id)
- const ticket=++selection
- busy.value=true
- try{
-  const {data}=await full(entry)
-  if(ticket!==selection)return
-  const path=branchMessages(data,leaf)
-  pauseReading()
-  branch.value=leaf
-  branchPath.value=path
-  start.value=Math.max(0,path.length-size)
-  end.value=path.length
-  conversation.value={...entry.data,messages:path.slice(start.value)}
-  await nextTick()
-  if(ticket===selection)window.scrollTo({top:document.documentElement.scrollHeight})
- }catch{importError.value='无法切换分支，请检查归档是否完整。'}
- finally{if(ticket===selection){busy.value=false;measure()}}
+const tree=shallowRef<ReturnType<typeof messageTree>>()
+const siblings=(id:string)=>tree.value?.siblings(id)||[]
+const readKey=ref('')
+async function switchBranch(id:string,step:number){
+ const group=siblings(id),target=group[group.indexOf(id)+step]
+ if(!target||busy.value)return
+ const top=document.getElementById('message-'+id)?.getBoundingClientRect().top
+ await select(active.value,target,'',Math.max(70,top??70))
 }
 const total=computed(()=>branchPath.value?.length||library.value.find(e=>e.id===active.value)?.ids?.length||0)
 const size=12,cap=36
@@ -112,31 +101,42 @@ function anchor(){
  const el=list.find(n=>n.getBoundingClientRect().bottom>74)
  return el&&{id:el.id,top:el.getBoundingClientRect().top}
 }
-async function select(id:string,target='',query=''){
+async function select(id:string,target='',query='',offset?:number){
  const entry=library.value.find(e=>e.id===id)
  if(!entry?.ids)return
  const ticket=++selection
  busy.value=true
  try{
   pauseReading()
-  let saved=''
-  try{saved=JSON.parse(localStorage.getItem('archive.read.v1/'+id)||'null')?.id?.slice(8)||''}catch{}
-  const index=Math.max(0,entry.ids.indexOf(target||saved))
-  const from=Math.max(0,index-4),until=Math.min(entry.ids.length,Math.max(index+size,from+size))
-  const v=await migrate(await (await libraryStore()).load(id,from,until,entry.revision) as Entry)
+  const multi=(entry.data.branches?.length||0)>1
+  const graph=multi?messageTree((await full(entry)).data):undefined
   if(ticket!==selection)return
-  branchPath.value=null;branch.value=v.data.branches?.[0]||''
+  const choices=selected(id)
+  const path=graph?.path(choices,target)
+  const ids=path?.map(m=>m.id)||entry.ids
+  // Use the last fork choice as a stable reading key when the leaf grows.
+  const fork=graph&&path?.slice().reverse().find(m=>graph.siblings(m.id).length>1)
+  const key=fork?id+'/branch/'+encodeURIComponent(fork.id):id
+  let saved=''
+  try{saved=JSON.parse(localStorage.getItem('archive.read.v1/'+key)||'null')?.id?.slice(8)||''}catch{}
+  const index=Math.max(0,ids.indexOf(target||saved))
+  const from=Math.max(0,index-4),until=Math.min(ids.length,Math.max(index+size,from+size))
+  const v=path?{data:{...entry.data,messages:path.slice(from,until)}}:await migrate(await (await libraryStore()).load(id,from,until,entry.revision) as Entry)
+  if(ticket!==selection)return
+  tree.value=graph;branchPath.value=path||null;readKey.value=key
+  if(graph&&target)try{savePersonal('archive.branch.v1/'+id,JSON.stringify([...choices]))}
+  catch{importError.value='浏览器未能保存本次分支选择。'}
   active.value=id
   try{savePersonal('archive.active',id)}catch{}
-  conversationError.value='';mobileSidebarOpen.value=false
+  mobileSidebarOpen.value=false
   start.value=from;end.value=until
   conversation.value=v.data;live.value={};restoreDemos(v.data,id)
   await nextTick()
   if(ticket!==selection)return
-  resume(id)
+  resume(key,!target)
   if(target){
     const el=document.getElementById('message-'+target)
-    el?.scrollIntoView({block:'start'})
+    if(el)window.scrollTo({top:scrollY+el.getBoundingClientRect().top-(offset??76),behavior:'instant'})
     if(el&&query){
       const walk=document.createTreeWalker(el,NodeFilter.SHOW_TEXT)
       let n
@@ -151,7 +151,7 @@ async function select(id:string,target='',query=''){
       el.animate([{backgroundColor:'#f8d88055'},{backgroundColor:'transparent'}],{duration:1800})
     }
   }
- }catch(e){if(ticket===selection){importError.value='读取失败，请检查归档目录。'+String(e);if(active.value)resume(active.value)}}
+ }catch(e){if(ticket===selection){importError.value='读取失败，请检查归档目录。'+String(e);if(readKey.value)resume(readKey.value)}}
  finally{if(ticket===selection){busy.value=false;measure()}}
 }
 async function extend(direction:number){
@@ -198,7 +198,7 @@ function download(blob:Blob,name:string){
  a.href=URL.createObjectURL(blob);a.download=name;a.click()
  setTimeout(()=>URL.revokeObjectURL(a.href),60000)
 }
-async function exportMarkdown(id:string,group?:string[],name?:string){
+async function exportMarkdown(id:string,group?:string[],name?:string,allPaths=false){
  if(importing.value||saving.value)throw Error('会话正在更新，请稍后重试。')
  const heads=(group||[id]).map(key=>library.value.find(e=>e.id===key))
  const files:{name:string,text:string}[]=[]
@@ -206,14 +206,20 @@ async function exportMarkdown(id:string,group?:string[],name?:string){
  for(const head of heads){
   if(!head)throw Error('找不到会话，请刷新后重试。')
   const entry=await full(head)
-  if(!group&&head.id===active.value&&branchPath.value)entry.data.messages=branchMessages(entry.data,branch.value)
-  const result=markdown(entry.data,await legacyText(entry.data))
-  const prefix=group?String(files.length+1).padStart(3,'0')+' - ':''
-  files.push({name:prefix+filename(localTitle(entry)),text:result.text})
-  count+=result.count;fallback+=result.fallback
+  const graph=(entry.data.branches?.length||0)>1?messageTree(entry.data):undefined
+  const leaves=graph&&allPaths?graph.leaves:['']
+  const legacy=await legacyText(entry.data)
+  for(const [i,leaf] of leaves.entries()){
+   const messages=graph?.path(selected(head.id),leaf)||entry.data.messages
+   const result=markdown({...entry.data,messages},legacy)
+   const prefix=group?String(files.length+1).padStart(3,'0')+' - ':''
+   const label=leaves.length>1?'路径 '+(i+1)+(leaf===graph?.main.at(-1)?'（采集时）':'')+' - ':''
+   files.push({name:prefix+label+filename(localTitle(entry)),text:result.text})
+   count+=result.count;fallback+=result.fallback
+  }
  }
  if(importing.value||heads.some(h=>!library.value.includes(h!)))throw Error('会话已更新，请重新导出。')
- if(group)download(zip(files),filename(name||'项目').slice(0,-3)+'.zip')
+ if(group||allPaths)download(zip(files),filename(name||localTitle(heads[0]!)).slice(0,-3)+'.zip')
  else download(new Blob([files[0].text],{type:'text/markdown;charset=utf-8'}),files[0].name)
  return '已生成 '+files.length+' 份 Markdown，共 '+count+' 条消息'+(fallback?'，其中 '+fallback+' 条由归档内容转换。':'。')
 }
@@ -230,9 +236,9 @@ async function refresh(id:string){
  library.value=[...(updated?[updated]:[]),...library.value.filter(e=>e.id!==id)]
  if(active.value!==id)return
  if(updated)return select(id)
- ++selection;pauseReading();conversation.value=null;branchPath.value=null;active.value='';busy.value=false
+ ++selection;pauseReading();conversation.value=null;branchPath.value=null;tree.value=undefined;active.value='';busy.value=false
  if(library.value.length)await select(library.value[0].id)
- else conversationError.value='请导入会话或从目录恢复。'
+
 }
 function staleRadio(node:DNode & {_observed?:boolean,_original?:unknown}):boolean {
   return (node.tag==='radio-group'&&!!node._observed&&node._original==null)||!!node.children?.some(staleRadio)
@@ -310,17 +316,35 @@ async function importFiles(files:File[],automatic=false,background=false) {
     }catch(e){errors.push(file.name+' · '+(e instanceof SyntaxError?'无法读取 JSON':e instanceof Error?e.message:'格式错误'))}
   }
   const rank={legacy:0,full:0,delta:1,files:2}
-  pending.sort((a,b)=>rank[a.meta.type]-rank[b.meta.type])
+  pending.sort((a,b)=>rank[a.meta.type]-rank[b.meta.type]||(Date.parse(a.meta.exportedAt||'')||0)-(Date.parse(b.meta.exportedAt||'')||0))
   while(pending.length){
-    const i=pending[0].meta.type==='delta'?pending.findIndex(({meta})=>meta.type==='delta'&&
-      library.value.some(e=>e.id===meta.id&&(e.data.point as {key?:string})?.key===meta.baseKey)):0
+    let i=0
+    if(pending[0].meta.type==='delta'){
+      const possible=new Set<string>()
+      for(const id of new Set(pending.filter(p=>p.meta.type==='delta').map(p=>p.meta.id))){
+       const state=await lookup(id)
+       if(state?.point)possible.add(state.point.key)
+       for(const b of state?.bases||[])possible.add(b.point.key)
+      }
+      i=pending.findIndex(p=>p.meta.type==='delta'&&possible.has(p.meta.baseKey!))
+    }
     const [{file,raw,meta}]=pending.splice(Math.max(i,0),1)
     try {
       const delta=meta.type==='delta'
       const base=delta||meta.type==='files'?library.value.find(e=>e.id===meta.id):undefined
-      const prior=base?(await full(base)).data:undefined
-      const data=await loadArchive(raw,prior) as Conversation
+      const original=base?(await full(base)).data:undefined
+      if(delta&&original&&(original.point?.key===meta.nextKey||(original as Branched).bases?.some(b=>b.point.key===meta.nextKey))){
+       // Still validate the delta; never trust the advertised next key alone.
+       const oldBase=findBase(original,meta.baseKey)
+       if(oldBase.point?.key!==meta.baseKey)throw Error('无法校验增量起点')
+       const verified=await loadArchive(raw,oldBase)
+       if(verified.point?.key===meta.nextKey||verified===oldBase)continue
+       throw Error('增量版本冲突')
+      }
+      const prior=original?findBase(original,meta.baseKey):undefined
+      let data=await loadArchive(raw,prior) as Branched
       if(data===prior){if(!background)await select(meta.id);importNote.value='这批消息已经导入';continue}
+      if(delta&&original)data=combine(original,data)
       if(!delta&&meta.platform!=='deepseek')for(const f of data.messages.flatMap(m=>m.files||[])){
         if(f.status==='saved'&&crypto.subtle)try{await verifiedBytes(f)}catch{f.status='corrupt'}
       }
@@ -330,21 +354,18 @@ async function importFiles(files:File[],automatic=false,background=false) {
       }
       if(!data.point&&meta.type==='full'&&library.value.some(e=>e.id===data.id&&e.data.point))throw Error('分页或控件校验失败，已保留当前版本')
       if(automatic&&!data.point)throw Error('原始包已保存，消息或控件尚不完整');
+      if(meta.type==='full'&&automatic&&/^capture-[a-f0-9]{64}\.json$/.test(file.name))data.seenFiles=[file.name]
       if(data.projectId)rememberSources({[data.id!]:data.projectId});
       const entry:Entry = {id:data.id!,data,featured:false};
       const old=library.value.find(item=>item.id===entry.id);
       if(old && meta.type!=='files'&&!delta){
         const previous=(await full(old)).data
         if((previous.platform??'chatgpt')!==meta.platform)throw Error('归档来源不一致')
-        if(meta.platform==='deepseek')checkReplacement(previous,data)
-        else if(previous.schemaVersion===3||previous.point){
-          if(meta.type!=='full'||!meta.recoverable||(!data.point&&meta.controlsMissing)||
-            previous.messages.some((m,i)=>{
-              const n=data.messages[i]
-              return !n||n.id!==m.id||n.role!==m.role||(meta.platform!=='chatgpt'&&n.source!==m.source)||JSON.stringify(m.details?.content)!==JSON.stringify(n.details?.content)
-            }))throw Error('历史记录不匹配或采集不全，已保留原会话')
-          previous.messages.forEach((m,i)=>retainResources(data.platform,m,data.messages[i]))
-          const files=data.messages.flatMap(m=>m.files||[])
+        if(previous.schemaVersion===3||previous.point){
+          if(meta.type!=='full'||!meta.recoverable||!data.point)throw Error('历史记录不匹配或采集不全，已保留原会话')
+          data=combine(previous,data)
+          entry.data=data
+          const files=[...data.messages,...data.hidden||[]].flatMap(m=>m.files||[])
           data.health.saved=files.filter(f=>f.status==='saved').length
           data.health.fileCount=files.length
         }
@@ -480,7 +501,7 @@ async function bottom(){
  const last=library.value.find(e=>e.id===active.value)?.ids?.at(-1)
  if(branchPath.value&&conversation.value){
   end.value=branchPath.value.length;start.value=Math.max(0,end.value-size)
-  conversation.value={...conversation.value,messages:branchPath.value.slice(start.value)}
+  conversation.value={...conversation.value,messages:branchPath.value.slice(start.value)};restoreDemos(conversation.value,active.value)
   await nextTick()
  }else if(end.value<total.value&&last)await select(active.value,last)
  window.scrollTo({top:document.documentElement.scrollHeight})
@@ -565,7 +586,7 @@ onMounted(async () => {
   let last='';
   try{last=localStorage.getItem('archive.active')||'';}catch{}
   if(!active.value&&library.value.length)await select(library.value.find(e=>e.id===last)?.id||library.value[0].id);
-  if(!library.value.length)conversationError.value=embedded?'请在左侧选择归档目录，自动恢复已保存的会话。':'请从左侧打开本地采集包。';
+  libraryReady.value=true
   if(embedded){
     listen(receive,async()=>{migration.value=await migrateState()});
     await receive().catch(()=>{});
@@ -606,15 +627,23 @@ onMounted(async () => {
           <PanelLeftOpen :size="18"/>
         </button>
         <button type="button" class="mobile-sidebar-toggle" aria-label="打开本地会话" @click="mobileSidebarOpen=!mobileSidebarOpen"><PanelLeftOpen :size="20"/></button>
-        <strong>{{layout.names[active] || conversation?.title || '拾页'}}</strong>
-        <Picker v-if="branchChoices.length>1" compact class="branch-picker" label="切换分支" :disabled="busy" :model-value="branch" :options="branchChoices" @update:model-value="switchBranch"/>
+        <div class="reading-title">
+          <strong :title="layout.names[active] || conversation?.title">{{layout.names[active] || conversation?.title || '本地归档'}}</strong>
+          <small v-if="conversation&&total">{{tree?'当前分支 · ':''}}{{total}} 条消息</small>
+        </div>
+        <button v-if="tree" class="captured-path" title="回到采集时的路径" aria-label="回到采集时的路径" @click="select(active,tree.main.at(-1))">采集时</button>
         <Picker compact class="theme" label="主题" :model-value="theme" @update:model-value="setTheme" :options="[{value:'system',label:'跟随系统'},{value:'light',label:'浅色'},{value:'dark',label:'深色'}]"/>
-        <button class="find-btn" aria-label="搜索当前会话" title="搜索当前会话 Ctrl+F" @click="search?.open(true)"><Search :size="18"/></button>
+        <button v-if="conversation" class="find-btn" aria-label="搜索当前会话" title="搜索当前会话 Ctrl+F" @click="search?.open(true)"><Search :size="18"/></button>
       </header>
 
       <main @click="interact" class="thread" aria-label="对话正文">
-        <p v-if="conversationError&&!conversation" class="load-error" role="alert">{{conversationError}}</p>
         <template v-if="conversation">
+          <div v-if="!start&&conversation.health?.origin" class="thread-date">
+            接续自
+            <button v-if="library.some(e=>e.id===conversation?.health.origin.id)" class="captured-path" @click="select(conversation.health.origin.id)">{{conversation.health.origin.title || '原会话'}}</button>
+            <span v-else>{{conversation.health.origin.title || '原会话'}}（本地未收录）</span>
+          </div>
+          <div v-if="!start&&conversation.health?.versionGaps" class="archive-warning">有 {{conversation.health.versionGaps}} 处历史版本未能核对，建议重新全量采集。</div>
           <button v-if="start>0" :disabled="busy" class="more-turns" @click="extend(-1)">加载更早的消息</button>
           <article v-for="(message,index) in displayed" :key="active+'/'+message.id" :id="'message-'+message.id"
             class="turn" :class="message.role==='user'?'user-message':'assistant-message'" :data-role="message.role" v-files="message.files">
@@ -624,6 +653,7 @@ onMounted(async () => {
               <div v-if="message.source" class="user-bubble"><div class="user-plain">{{message.source}}</div></div>
             </template>
             <template v-else>
+              <div v-if="message.versionOnly" class="thinking-label">历史回复 · 仅收录版本原文，附件和控件状态未核实</div>
               <details v-if="message.deepseek?.thought" class="ds-evidence"><summary>思考过程</summary><div class="prose md-prose" v-html="message.deepseek.thoughtHtml"></div></details>
               <div v-if="message.thinkingLabel" class="thinking-label">{{message.thinkingLabel}}</div>
               <div v-if="message.projection?.fallback&&!message.interruption" class="archive-warning">组件未能完整解析。以下保留可读取的归档内容。</div>
@@ -663,10 +693,28 @@ onMounted(async () => {
             <template v-for="file in message.files?.length?[]:message.details?.attachments">
               <div v-if="!message.media?.some(img=>img.alt===file.name)" class="archive-file"><FileText :size="20"/>{{file.name}} · 仅附件引用</div>
             </template>
+            <nav v-if="siblings(message.id).length>1" class="fork-switch" aria-label="切换消息版本">
+              <button aria-label="上一版本" :disabled="busy||siblings(message.id)[0]===message.id" @click.stop="switchBranch(message.id,-1)"><ChevronLeft :size="16"/></button>
+              <span>{{siblings(message.id).indexOf(message.id)+1}} / {{siblings(message.id).length}}</span>
+              <button aria-label="下一版本" :disabled="busy||siblings(message.id).at(-1)===message.id" @click.stop="switchBranch(message.id,1)"><ChevronRight :size="16"/></button>
+              <small v-if="tree?.main.includes(message.id)">采集时</small>
+            </nav>
           </article>
           <button v-if="end<total" :disabled="busy" class="more-turns" @click="extend(1)">加载后续消息</button>
         </template>
-        <p v-else-if="!conversationError" class="loading">正在载入对话…</p>
+        <section v-else-if="libraryReady&&!library.length" class="library-start" aria-labelledby="library-heading">
+          <h1 id="library-heading">{{connected?'归档目录已连接':'打开本地会话'}}</h1>
+          <p>{{connected?'在对话页点击拾页，选择「采集当前对话」，完成后即可在这里阅读。':canChooseFolder?'选择已有目录，恢复会话和个人修改。选择空目录，开始自动保存。':'从电脑中选择一个或多个拾页采集包，即可离线阅读。'}}</p>
+          <div>
+            <button v-if="canChooseFolder" :disabled="saving||importing" @click="connect(false,connected)">
+              <FolderOpen :size="17"/>{{connected?'重新扫描目录':folder.startsWith('重新')?'重新授权目录':'选择归档目录'}}
+            </button>
+            <button :disabled="saving||importing" @click="emptyImport?.click()"><FileUp :size="17"/>导入 JSON</button>
+            <input hidden ref="emptyImport" type="file" multiple accept=".json,application/json" @change="importLocal">
+          </div>
+          <small role="status">{{saving?'正在检查目录…':importing?'正在导入…':importError||syncNote||'数据保存在本机'}}</small>
+        </section>
+        <p v-else class="loading" role="status">{{importError||'正在载入对话…'}}</p>
       </main>
 
       <button v-if="below" class="down" aria-label="跳到底部" @click="bottom"><ArrowDown :size="19"/></button>

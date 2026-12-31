@@ -5,9 +5,9 @@
 ## 数据如何流动
 
 1. [采集路由](../extension/platforms.js) 根据浏览器提供的地址匹配来源和会话。工具栏启动函数在页面中独立执行，不能依赖后台闭包。后台接收采集分片、读取检查点和查询回执前，再核对主框架、来源与会话键。
-2. [归档入口](../viewer/src/archive-model.mjs) 识别来源、模型版本、包类型及会话键。手动导入、自动保存、恢复、去重和合并共用这一入口。只导入已知格式。
-3. [ChatGPT 适配器](../viewer/src/chatgpt-adapter.mjs) 处理原平台的分页、消息投影、交互证据、附件、增量和归档覆盖判定。它复用已有的 ChatGPT 解析器和检查点算法。
-4. [通用类型](../viewer/src/archive-model.d.mts) 定义了查看器需要的会话、消息、内容块、引用和记录索引。查看器继续使用 IndexedDB 的 catalog、info、turns 和 search。列表不载入完整消息及记录索引。个人修改与归档内容分开保存。
+2. [归档入口](../viewer/src/archive/archive-model.mjs) 识别来源、模型版本、包类型及会话键。手动导入、自动保存、恢复、去重和合并共用这一入口。只导入已知格式。
+3. [ChatGPT 适配器](../viewer/src/adapters/chatgpt-adapter.mjs) 处理原平台的分页、消息投影、交互证据、附件、增量和归档覆盖判定。它复用已有的 ChatGPT 解析器和检查点算法。
+4. [通用类型](../viewer/src/archive/archive-model.d.mts) 定义了查看器需要的会话、消息、内容块、引用和记录索引。查看器继续使用 IndexedDB 的 catalog、info、turns 和 search。列表不载入完整消息及记录索引。个人修改与归档内容分开保存。
 
 ## 文件与本地模型
 
@@ -37,13 +37,17 @@
 4. 增量和整理先验证同平台、同会话、相同历史前缀，再检查选态、附件版本与资源。实现 maintenance 所需校验前只开放已验证的路径。
 5. 运行 npm test，并用合成样本和隔离副本测试重启、重复导入、同 ID 隔离、增量冲突、权限中断及旧库升级。测试数据不得包含真实账号和会话内容。
 
-[模拟适配器测试](../viewer/platforms.test.mjs) 仅用于验证注册和隔离，不会打包到扩展中。
+[模拟适配器测试](../viewer/tests/platforms.test.mjs) 仅用于验证注册和隔离，不会打包到扩展中。
 
 ## DeepSeek
 
-[采集模型](../extension/deepseek-model.js)与[离线适配器](../viewer/src/deepseek-adapter.mjs)共享树校验和记录摘要。仅接收点击目标对应的历史。实测页面缓存命中时可能返回空的 MERGE，故只接受无差量标记的历史或 REPLACE。缺父节点、重复、环、生成中或仍有分页均不标完成。只能检查响应内的关系，无法证明服务端未返回的历史也已齐全。
+[采集模型](../extension/deepseek-model.js)与[离线适配器](../viewer/src/adapters/deepseek-adapter.mjs)共享树校验和记录摘要。仅接收点击目标对应的历史。实测页面缓存命中时可能返回空的 MERGE，故只接受无差量标记的历史或 REPLACE。缺父节点、重复、环、生成中或仍有分页均不标完成。只能检查响应内的关系，无法证明服务端未返回的历史也已齐全。
 
-- deepseek-full-v1 保存经字段筛选的消息树。按 current_message_id 回溯展示当前分支，其余返回记录留在包中。查看器按叶节点回溯父链切换，原始记录和增量位置独立。恢复时按全树记录数排序，重新采集缺失既有分支或文件时保留原库。
+- deepseek-full-v1 保存经字段筛选的消息树。按 current_message_id 回溯展示当前分支，其余返回记录留在包中。查看器按叶节点回溯父链切换，原始记录和增量位置独立。恢复时按时间和检查点依赖重放，原有分支不会因后来的包较短而被删除。
 - FILE 片段按标识关联，允许消息中的 file- 前缀与同一 UUID 对应。优先获取原件，图片在原件不可用时可回退到预览。按文件校验大小和 SHA-256，拒绝错配、损坏和异常类型的预览。不会下载正文中任意外链或搜索网页。
 - 每次仍请求完整历史。仅在旧记录摘要全部匹配且新消息沿原末节点连续追加时，生成 deepseek-delta-v1。分支或旧正文变化回退全量。离线合并需匹配基础和结果检查点。
 - 调研参考 [会话格式](https://github.com/nikolaylosev/ai-chat-exporter/blob/main/docs/platforms-deepseek.md) 与 [缓存参数](https://gist.github.com/eeriemyxi/a7efc8d1a50800fbaff8b183719556ba)。网页内部格式可能变化。
+
+## 分支合并（0.18.0）
+
+[分支模型](../viewer/src/archive/branches.mts) 按消息 ID 连接各条已观察路径。DeepSeek 使用响应中的父节点，ChatGPT 使用分页校验后的可见顺序，不能把可见前驱当作原始父 ID。相同 ID 出现正文、角色或路径冲突时拒绝合并。不同路径的增量必须匹配各自的基础校验值。浏览器中的阅读选择独立于原始采集位置。

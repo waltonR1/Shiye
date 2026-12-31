@@ -1,0 +1,52 @@
+.shelf-modal.data-modal {
+  width: 458px;
+  max-height: calc(100dvh - 32px);
+  background: var(--surface);
+  color: var(--text);
+  overscroll-behavior: contain;
+}
+.data-modal .modal-inner {padding: 18px 22px}
+.data-modal header {margin-bottom: 14px}
+.data-modal h3 {font-size: 15px; margin: 0}
+.data-modal p {color: var(--muted); margin: 7px 0 13px; overflow-wrap: anywhere}
+.storage-actions {
+  padding: 16px;
+  background: color-mix(in srgb, #6862ee 6%, var(--surface));
+  border-radius: 16px;
+}
+.folder-info {display: flex; align-items: center; gap: 11px}
+.folder-symbol {
+  display: grid; place-items: center; flex: none; width: 40px; height: 40px;
+  border-radius: 12px; background: #7771ef20; color: light-dark(#5145ce,#bdb8ff);
+}
+.folder-info small {color: var(--muted); font-size: 12px}
+.folder-info strong {display: block; margin-top: 2px; font-size: 15px; overflow-wrap: anywhere}
+.link-state {flex: none; margin-left: auto; padding: 4px 9px; border-radius: 20px; font-size: 12px; background: #9992}
+.link-state.online {color: light-dark(#096346,#8ee6be); background: #12aa7319}
+.link-state::before {content: ""; display: inline-block; width: 6px; height: 6px; background: currentColor; border-radius: 50%; margin: 0 6px 2px 0}
+.data-modal .personal-status {margin: 12px 0 0}
+.data-modal .personal-status[role=alert] {color: light-dark(#aa321b,#ffa28e)}
+.folder-tools {display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 9px; margin-top: 13px}
+.folder-tools > * {
+  display: flex; gap: 7px; align-items: center; justify-content: center; min-height: 38px;
+  background: var(--surface); color: inherit; border-radius: 10px; cursor: pointer;
+  font: inherit; font-size: 13px; border: 1px solid color-mix(in srgb,currentColor 15%,transparent);
+}
+.folder-tools > :hover {border-color: var(--muted)}
+.folder-tools label:focus-within {outline: 2px solid var(--link-ink)}
+.data-modal button:disabled {opacity: .55; cursor: wait}
+.archive-tools {border: 1px solid var(--edge); border-radius: 13px; margin-top: 14px; overflow: clip}
+.archive-tools .shelf-action {min-height: 44px; padding-inline: 13px; gap: 10px}
+.archive-tools .shelf-action svg:last-child {margin-left: auto; color: var(--muted)}
+.backup-tools {margin: 21px 1px 0}
+.app-version {text-align: center; color: var(--muted); font-size: 12px; margin-top: 19px}
+@media (max-width: 420px) {
+  .data-modal .modal-inner {padding: 14px}
+  .storage-actions {padding: 12px}
+  .folder-tools {gap: 6px}
+  .folder-tools > * {gap: 4px; padding: 5px}
+}
+@media (max-width: 345px) {
+  .folder-tools {grid-auto-flow: row}
+  .folder-symbol {display: none}
+}
