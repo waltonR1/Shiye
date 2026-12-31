@@ -9,7 +9,7 @@ import {layout,localTitle,change,backup,inspectBackup,replaceBackup} from '../st
 type Item={id:string,ids?:string[],data:{title:string,platform?:string,branches?:string[],health?:any,point?:unknown}}
 const props=defineProps<{embedded:boolean,folder:string,busy:boolean,items:Item[],active:string,remove:(id:string)=>Promise<void>,exportMarkdown:(id:string,ids?:string[],name?:string,allPaths?:boolean)=>Promise<string>}>()
 const emit=defineEmits<{connect:[change?:boolean,rescan?:boolean],select:[id:string],close:[],search:[]}>()
-const version=(globalThis as any).chrome?.runtime?.getManifest?.().version||'0.18.0'
+const version=(globalThis as any).chrome?.runtime?.getManifest?.().version||'0.18.1'
 const connected=computed(()=>props.folder.startsWith('已连接'))
 const directoryName=computed(()=>props.folder.replace(/^(已连接|重新授权) · /,'').trim()||'本地目录')
 const manual=props.embedded&&typeof Reflect.get(window,'showDirectoryPicker')!=='function'
@@ -26,6 +26,13 @@ const groups=computed(()=>[...layout.value.projects,{id:'',name:'未分组'}].ma
 const modal=ref<HTMLDialogElement>(),mode=ref(''),name=ref(''),id=ref(''),group=ref(''),error=ref('')
 const current=computed(()=>props.items.find(e=>e.id===id.value))
 const health=computed(()=>current.value?.data.health)
+const problems=computed(()=>{
+ const h=health.value
+ if(!h)return []
+ const items=[h.unavailable&&`原页不可用 ${h.unavailable} 处`,h.failed&&`读取失败 ${h.failed} 处`,h.missing&&`待核对 ${h.missing} 处`,
+  h.fileCount>h.saved&&`缺少 ${h.fileCount-h.saved} 个附件`,h.versionGaps&&`${h.versionGaps} 处历史版本未核对`].filter(Boolean)
+ return !items.length&&h.note?['部分资源待核对']:items
+})
 const projectItems=computed(()=>props.items.filter(e=>projectOf(e.id)===id.value&&!layout.value.hidden.includes(e.id)).sort((a,b)=>localTitle(a).localeCompare(localTitle(b),'zh-CN',{numeric:true})))
 const deleting=ref(false)
 async function erase(){
@@ -119,7 +126,7 @@ function restore(){
  </button>
  <button class="icon-btn storage-settings" title="本地数据与设置" aria-label="本地数据" @click="open('本地数据')"><Settings2 :size="18"/></button>
 </section>
-<dialog ref="modal" class="shelf-modal" :class="{'data-modal':mode==='本地数据'}" aria-labelledby="shelf-title" @click.self="modal?.close()">
+<dialog ref="modal" class="shelf-modal" :class="{'data-modal':mode==='本地数据','conversation-modal':mode==='会话设置'}" aria-labelledby="shelf-title" @click.self="modal?.close()">
  <div class="modal-inner">
  <header><span id="shelf-title">{{mode}}</span><button aria-label="关闭" class="icon-btn" @click="modal?.close()"><X :size="18"/></button></header>
  <template v-if="mode==='本地数据'">
@@ -171,16 +178,14 @@ function restore(){
   </template>
   <template v-if="mode==='会话设置'">
    <div class="details">
-    <div>来源平台　{{platformName(current?.data.platform)}}</div>
-    <div>已归档 {{current?.data.branches?.length||1}} 条路径</div>
-    <strong v-if="current?.data.platform==='deepseek'">{{current?.ids?.length}} 条消息 · 采集时路径</strong>
-    <strong v-else>{{current?.ids?.length}} 条消息 · {{current?.data.point?(health?.optionMessages?.length?'分页已核对，部分选项来自原始响应':'分页及控件已核对'):'未完成校验'}}</strong>
+    <div class="source-line"><b>{{platformName(current?.data.platform)}}</b><span v-if="health?.date">最近采集 {{new Date(health.date).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})}}</span></div>
+    <div class="stats"><span><b>{{current?.ids?.length}}</b>消息</span><span><b>{{current?.data.branches?.length||1}}</b>路径</span>
+     <span v-if="health"><b>{{health.images??0}}</b>正文图片</span><span v-if="health"><b>{{health.saved??0}} / {{health.fileCount??0}}</b>附件</span>
+    </div>
+    <div class="check-line" :class="{checked:current?.data.point}">{{current?.data.platform==='deepseek'?'采集时路径':current?.data.point?(health?.optionMessages?.length?'分页已核对':'分页及控件已核对'):'未完成校验'}}<span v-if="health?.branches"> · 其他图像 {{health.branches}}</span><span v-if="health?.icons"> · 图标 {{health.icons}}</span></div>
     <template v-if="health">
-     <div v-if="health.date">最近采集　{{new Date(health.date).toLocaleString()}}</div>
-     <div>正文图片 {{health.images}}<template v-if="current?.data.platform!=='deepseek'"> · 其他图像 {{health.branches}} · 图标 {{health.icons}}</template></div>
-     <div>附件已保存 {{health.saved}} / {{health.fileCount}}</div>
      <div v-if="health.optionMessages?.length" class="caution">页面快照不完整。第 {{health.optionMessages.map((id:string)=>(current?.ids?.indexOf(id)??-1)+1).join('、')}} 条消息的选项由网络原文还原，实际回答请看用户消息。</div>
-     <div v-if="health.warning" class="caution">原页不可用 {{health.unavailable}} · 读取失败 {{health.failed}} · 待核对 {{health.missing}} · 附件缺项 {{health.fileCount-health.saved}} {{health.note?'· 资源待复核':''}}</div>
+     <div v-if="problems.length" class="caution">{{problems.join(" · ")}}</div>
     </template>
    </div>
    <button class="shelf-action export-md" type="button" :disabled="busy||exporting" @click="download()"><Download :size="17"/>{{busy?'正在更新会话…':exporting?'正在生成…':'导出 Markdown'}}</button>
@@ -189,7 +194,7 @@ function restore(){
   </template>
   <label>名称<input required maxlength="180" autofocus v-model="name"/></label>
   <div v-if="mode==='会话设置'" class="project-field">所属项目<Picker label="所属项目" v-model="group" :options="[{value:'',label:'未分组'},...layout.projects.map(p=>({value:p.id,label:p.name}))]"/></div>
-  <p v-if="mode==='会话设置'">仅修改本地显示。隐藏后可在「本地数据」中恢复。</p>
+  <p v-if="mode==='会话设置'">名称和分类仅在本地生效。隐藏后可在「本地数据」恢复。</p>
   <p v-if="mode==='项目设置'">解散项目后，项目中的会话会移至未分组。</p>
   <template v-if="mode==='会话设置'">
    <button type="button" class="remove-local" @click="deleting=!deleting">{{deleting?'取消移除':'从本地库移除…'}}</button>

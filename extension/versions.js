@@ -25,6 +25,7 @@ globalThis.shiyeVersions=function(id,active,clean){
       if(m.metadata?.has_versions)expected.add(m.id)
     }
   }
+  let pendingAnchor, candidate
   function receive(e){
     if(!active())return
     try{
@@ -33,6 +34,11 @@ globalThis.shiyeVersions=function(id,active,clean){
       const anchor=value.versions[0]?.[0]?.id
       if(valid(anchor)&&value.versions.every(path=>Array.isArray(path)&&path[0]?.id===anchor&&path[0].author?.role==='user'))
         received.set(anchor,value.versions)
+      else if(!valid(anchor))return
+      // Edited prompts have their own IDs. Require a reply ID shown by
+      // the dialog we opened before accepting a different prompt.
+      if(pendingAnchor&&value.versions.every(path=>Array.isArray(path)&&path[0]?.author?.role==='user'&&valid(path[0].id)))
+        candidate=value.versions
     }catch{}
   }
   window.addEventListener('archive-versions',receive)
@@ -47,13 +53,22 @@ globalThis.shiyeVersions=function(id,active,clean){
     try{
       if(!received.has(anchor)){
         if(dialogs().length)throw Error('已有对话框')
+        pendingAnchor=anchor
+        candidate=undefined
         b.click()
         d=await until(dialog)
       }
-      const versions=await until(()=>received.get(anchor))
-      groups.push({anchor,versions})
+      const group=await until(()=>{
+        const versions=received.get(anchor)
+        if(versions)return {anchor,versions}
+        const displayed=d?.querySelector('[data-chatgpt-selection-message-id]')?.dataset.chatgptSelectionMessageId
+        if(displayed&&candidate?.some(path=>path.some(m=>m.id===displayed&&m.author?.role==='assistant')))
+          return {anchor,versions:candidate,displayed}
+      })
+      groups.push(group)
     }catch(e){issues.push({anchor,reason:e.message?.slice(0,80)||'版本读取失败'})}
     finally{
+      pendingAnchor=candidate=undefined
       if(d?.isConnected){
         button(d,/^(关闭对话框|关闭|Close dialog|Close)$/i)?.click()
         for(let i=0;i<12&&d.isConnected;i++)await wait(70)

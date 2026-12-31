@@ -4,13 +4,19 @@
 
 [安装和使用](docs/INSTALL.md) · [隐私说明](docs/PRIVACY.md) · [采集细节](scripts/PAGE-CAPTURE.md) · [后续计划](docs/ROADMAP.md)
 
-**0.18.0 · 桌面 Chrome 和 Edge · Brave 支持手动归档**　使用已登录的标签页采集，在扩展内按项目阅读、搜索和导出。无需本机服务或 AI API。
+**0.18.1 · 桌面 Chrome 和 Edge · Brave 支持手动归档**　使用已登录的标签页采集，在扩展内按项目阅读、搜索和导出。无需本机服务或 AI API。
 
 ![拾页浅色界面，使用虚构的读书会示例](docs/images/preview.png)
 
-## v0.18.0 · 历史回复与分支阅读
+## v0.18.1 · 编辑历史与图片下载
 
-[下载安装包](https://github.com/waltonR1/Shiye/releases/download/v0.18.0/Shiye-0.18.0-chrome.zip) · [SHA256 校验文件](https://github.com/waltonR1/Shiye/releases/download/v0.18.0/SHA256SUMS.txt)
+[下载安装包](https://github.com/waltonR1/Shiye/releases/download/v0.18.1/Shiye-0.18.1-chrome.zip) · [SHA256 校验文件](https://github.com/waltonR1/Shiye/releases/download/v0.18.1/SHA256SUMS.txt)
+
+- **编辑历史**　修复了提问编辑后编号变化可能导致旧问答漏采的问题。原站提供旧版且能核对回复编号时，可在提问下方切换整组问答。已有会话请重新全量采集一次以补录。
+- **WebP 附件**　可下载原文件，也可点击「另存为 PNG」。转换在本机完成，保留归档中的原件。
+- **阅读与操作**　短会话切换分支或刷新时不再折叠开头。工具栏菜单加大了点击区域，会话设置集中显示统计和待核对项。
+
+## 分支阅读
 
 在对话页点击图标，可选「采集当前对话」或「查看已保存会话」。查看本地归档不会刷新原页。
 

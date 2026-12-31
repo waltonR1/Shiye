@@ -120,7 +120,9 @@ async function select(id:string,target='',query='',offset?:number){
   let saved=''
   try{saved=JSON.parse(localStorage.getItem('archive.read.v1/'+key)||'null')?.id?.slice(8)||''}catch{}
   const index=Math.max(0,ids.indexOf(target||saved))
-  const from=Math.max(0,index-4),until=Math.min(ids.length,Math.max(index+size,from+size))
+  // Near the end, fill the remaining window with earlier turns.
+  const until=Math.min(ids.length,index+size)
+  const from=Math.max(0,Math.min(index-4,until-size))
   const v=path?{data:{...entry.data,messages:path.slice(from,until)}}:await migrate(await (await libraryStore()).load(id,from,until,entry.revision) as Entry)
   if(ticket!==selection)return
   tree.value=graph;branchPath.value=path||null;readKey.value=key
@@ -392,15 +394,29 @@ function fileLabel(f:Attachment){
   if(f.status==='saved'&&!crypto.subtle)return '无法校验，请用本机地址打开';
   return damaged.value.has(f)?fileStatus.corrupt:f.status==='saved'?((f.size||0)/1024).toFixed(1)+' KiB · 下载':fileStatus[f.status]||'未采集本体';
 }
-async function downloadFile(f:Attachment){
+const conversionFailed=ref(new Set<Attachment>())
+const webp=(f:Attachment)=>/\.webp$/i.test(f.downloadName||f.name)
+async function downloadFile(f:Attachment,png=false){
   if(f.status!=='saved'||!crypto.subtle||damaged.value.has(f))return;
   try{
     const bytes=await verifiedBytes(f);
-    const a=document.createElement('a');
-    a.href=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));
-    a.download=(f.downloadName||f.name).replace(/[\\/:*?"<>|\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g,'_');
-    a.click();
-    setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+    const name=(f.downloadName||f.name).replace(/[\\/:*?"<>|\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g,'_')
+    const isWebp=webp(f)&&String.fromCharCode(...bytes.slice(0,4))==='RIFF'&&String.fromCharCode(...bytes.slice(8,12))==='WEBP'
+    const blob=new Blob([bytes],{type:isWebp?'image/webp':'application/octet-stream'})
+    if(!png){download(blob,name);return}
+    try{
+      if(!isWebp)throw Error()
+      const bitmap=await createImageBitmap(blob)
+      try{
+        if(bitmap.width*bitmap.height>32000000)throw Error()
+        const canvas=new OffscreenCanvas(bitmap.width,bitmap.height)
+        const context=canvas.getContext('2d')
+        if(!context)throw Error()
+        context.drawImage(bitmap,0,0)
+        download(await canvas.convertToBlob({type:'image/png'}),name.replace(/\.webp$/i,'.png'))
+        conversionFailed.value.delete(f)
+      }finally{bitmap.close()}
+    }catch{conversionFailed.value.add(f)}
   }catch{damaged.value.add(f)}
 }
 function bindLinks(el:HTMLElement,{value}:{value:Attachment[]|undefined}){
@@ -684,11 +700,15 @@ onMounted(async () => {
               </div>
             </template>
             <div v-if="message.files?.length" class="file-list" aria-label="本地附件">
-              <button v-for="file in message.files" :key="file.fileId" class="archive-file" type="button"
+              <div v-for="file in message.files" :key="file.fileId" class="file-entry">
+              <button class="archive-file" type="button"
                 :title="[file.name,file.fileId,file.sha256 && 'SHA-256 '+file.sha256].filter(Boolean).join('\n')"
                 :disabled="file.status!=='saved'||!canVerify||damaged.has(file)" @click="downloadFile(file)">
                 <FileText :size="19"/><span>{{file.name}}</span><small>{{fileLabel(file)}}</small>
               </button>
+              <button type="button" class="save-png" v-if="webp(file)&&file.status==='saved'&&canVerify&&!damaged.has(file)" @click="downloadFile(file,true)">另存为 PNG</button>
+              <small v-if="conversionFailed.has(file)" role="alert">转换失败，请下载原文件</small>
+              </div>
             </div>
             <template v-for="file in message.files?.length?[]:message.details?.attachments">
               <div v-if="!message.media?.some(img=>img.alt===file.name)" class="archive-file"><FileText :size="20"/>{{file.name}} · 仅附件引用</div>

@@ -12,7 +12,9 @@ try{
   const q=row('q','user','test')
   q.metadata.has_versions=true
   const a=row('current','assistant','latest')
-  const versions=['one','two'].map(id=>[q,row(id,'assistant','**previous** '+id)])
+  const edited=process.argv.includes('--edited')
+  const previous=edited?row('original','user','before editing'):q
+  const versions=['one','two'].map(id=>[previous,row(id,'assistant','**previous** '+id)])
   await page.goto(new URL('viewer/index.html',sw.url()).href)
   await page.locator('.library-start').waitFor()
   await page.evaluate(async()=>{
@@ -22,18 +24,20 @@ try{
   await page.getByRole('button',{name:'选择归档目录',exact:true}).click()
   await page.locator('.storage-summary[title^="已连接"]:enabled').waitFor()
   const tab=await ctx.newPage()
+  const prefix=Array.from({length:edited?6:0},(_,i)=>row('shared'+i,i%2?'assistant':'user','turn '+i))
+  const html=prefix.map(m=>'<article><div data-message-author-role="'+m.author.role+'" data-message-id="'+m.id+'">'+m.content.parts[0]+'</div></article>').join('')
   let calls=0
   await tab.route('**/*',route=>{
     if(route.request().resourceType()==='document')return route.fulfill({contentType:'text/html; charset=utf-8',body:
-      '<section role="dialog" style="width:0"></section><main><div class="thread-scroll-container"><article data-accepted-prompt-id="q"><div data-message-author-role="user" data-message-id="q">test</div><button aria-label="查看版本"></button></article>'+
+      '<section role="dialog" style="width:0"></section><main><div class="thread-scroll-container">'+html+'<article data-accepted-prompt-id="q"><div data-message-author-role="user" data-message-id="q">test</div><button aria-label="查看版本"></button></article>'+
       '<article><div data-message-author-role="assistant" data-message-id="current">latest</div></article></div></main>'+
-      '<dialog role="dialog"><h2>版本</h2><button>关闭对话框</button></dialog>'+
+      '<dialog role="dialog"><h2>版本</h2><span data-chatgpt-selection-message-id="one">previous one</span><button>关闭对话框</button></dialog>'+
       '<script>const d=document.querySelector("dialog");d.remove();document.querySelector("button").onclick=()=>{document.body.append(d);d.showModal();fetch("/test/example/versions")};d.querySelector("button").onclick=()=>d.remove();fetch("/test/example/messages")</script>'})
     if(route.request().url().endsWith('/versions')){
       calls++
       return route.fulfill({json:versions})
     }
-    return route.fulfill({json:{title:'Example',messages:[q,a],page_info:{start_cursor:'q',end_cursor:'current',has_previous_page:false,has_next_page:false}}})
+    return route.fulfill({json:{title:'Example',messages:[...prefix,q,a],page_info:{start_cursor:prefix[0]?.id||'q',end_cursor:'current',has_previous_page:false,has_next_page:false}}})
   })
   await tab.goto('https://chatgpt.com/c/example')
   await tab.evaluate(()=>sessionStorage.setItem('local-archive-once','example|'+Date.now()))
@@ -43,10 +47,15 @@ try{
   assert.equal(await tab.locator('dialog[role=dialog]').count(),0)
   assert.equal(await tab.locator('section[role=dialog]').count(),1)
   await page.getByRole('button',{name:'Example',exact:true}).click()
-  await page.locator('#message-current .fork-switch button').first().click()
+  if(edited){
+    await page.locator('#message-q .fork-switch button').first().click()
+    await page.locator('#message-original').waitFor()
+    await page.locator('#message-one .fork-switch button').last().click()
+  }else await page.locator('#message-current .fork-switch button').first().click()
   await page.locator('#message-two strong').waitFor()
   await page.reload()
   await page.locator('#message-two').waitFor()
+  assert.equal(await page.locator('.turn').count(),prefix.length+2)
   await page.locator('.find-btn').click()
   await page.locator('.search-body input').first().fill('previous one')
   await page.locator('.hit').first().click()

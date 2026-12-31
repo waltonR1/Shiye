@@ -1,17 +1,26 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>拾页</title>
 <style>
-:root{color-scheme:light dark;font:14px system-ui,sans-serif}
-body{width:236px;margin:0;padding:10px;color:light-dark(#18181b,#eee);background:light-dark(#fff,#222)}
-header{display:flex;align-items:center;font-weight:600;gap:9px;padding:5px 9px 11px}
-button{display:block;width:100%;text-align:left;border:none;background:none;color:inherit;padding:11px;border-radius:10px;cursor:pointer;font:inherit}
-button:hover,button:focus-visible{background:light-dark(#f3f3fc,#373744)}
-small{display:block;opacity:.7;margin-top:4px;line-height:1.5}
-[hidden]{display:none}
+:root{color-scheme:light dark;font:14px/1.45 system-ui,"Microsoft YaHei",sans-serif;color:#1c1c20;background:#fff;--muted:#68686f;--line:#ececef;--hover:#f5f5f8;--accent:#5046d7;--tint:#eeedff}
+body{font:14px/1.45 system-ui,"Microsoft YaHei",sans-serif;width:294px;margin:0;padding:8px}
+header,button,i{display:flex;align-items:center}
+header{font-weight:650;font-size:16px;gap:9px;margin:0 6px 5px;padding:7px 6px 12px;border-bottom:1px solid var(--line)}
+header span{color:var(--muted);font-size:13px;font-weight:400;margin-left:auto}
+button{width:100%;text-align:left;gap:12px;border:0;background:none;color:inherit;padding:13px 10px;border-radius:12px;cursor:pointer;font:inherit;font-size:15px;font-weight:600}
+button:hover,button:focus-visible{background:var(--hover)}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+button:disabled{opacity:.65;cursor:wait}
+i{justify-content:center;width:36px;height:36px;border-radius:11px;background:var(--hover);color:var(--muted)}
+#capture i{background:var(--tint);color:var(--accent)}
+svg{width:19px;height:19px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round}
+button>svg{margin-left:auto;color:var(--muted);width:16px}
+small{display:block;color:var(--muted);margin-top:3px;font-size:13px;font-weight:400}
+[hidden],small:empty{display:none}
+@media(prefers-color-scheme:dark){:root{background:#202022;color:#f6f6f8;--muted:#b3b3bc;--line:#39393f;--hover:#303035;--accent:#b6afff;--tint:#393456}}
 </style></head><body>
-<header><img alt="" src="icons/24.png" width="24" height="24">拾页</header>
-<button id="capture" hidden>采集当前对话<small>刷新页面并检查新增消息</small></button>
-<button id="view">查看已保存会话<small>打开本地归档，不刷新对话</small></button>
+<header><img alt="" src="icons/48.png" width="26" height="26">拾页<span>本地归档</span></header>
+<button id="capture" hidden><i><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg></i><span>采集当前对话<small>刷新页面，检查新增消息</small></span><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+<button id="view"><i><svg viewBox="0 0 24 24"><path d="M3 5q0-1 1-1h6l2 3h8q1 0 1 1v11q0 1-1 1H4q-1 0-1-1zM3 10h18"/></svg></i><span>查看已保存会话<small>打开本地归档，保留当前页面</small></span><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
 <small role="alert"></small>
 <script src="platforms.js"></script><script src="menu.js"></script>
 </body></html>

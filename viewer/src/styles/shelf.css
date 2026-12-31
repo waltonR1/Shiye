@@ -209,3 +209,29 @@
 .fork-switch button:hover{background:var(--edge)}
 .fork-switch button:disabled{opacity:.35;cursor:default}
 .topbar button.captured-path{width:auto;flex:none;padding-inline:7px;font-size:12px}
+
+.conversation-modal{width:458px;max-height:calc(100dvh - 24px);color:var(--ink-181818,#181818)}
+.conversation-modal .modal-inner{padding:22px 24px 20px}
+.conversation-modal .details{line-height:1.5}
+.source-line,.stats,.check-line,.file-entry{display:flex;align-items:center}
+.source-line{justify-content:space-between;flex-wrap:wrap;gap:6px;font-size:12px}
+.source-line b{font-size:13px;color:var(--ink-181818,#181818)}
+.stats{background:var(--ink-f5f5f5,#f5f5f5);border-radius:14px;margin:12px 0;padding:13px 0}
+.stats span{flex:1;text-align:center;font-size:12px}
+.stats span+span{border-left:1px solid var(--ink-dddddd,#ddd)}
+.stats b{display:block;font-size:17px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink-181818,#181818);margin-bottom:2px}
+.check-line{gap:5px;flex-wrap:wrap}
+.check-line.checked:before{content:'';width:7px;height:7px;margin-right:3px;background:#14936b;border-radius:50%}
+.conversation-modal .caution{margin-top:9px;background:#e5a13218;padding:8px 12px;border-radius:9px}
+.conversation-modal .shelf-action{justify-content:center;border:1px solid var(--ink-dddddd,#ddd);padding:10px;margin:8px 0 0;border-radius:12px;background:transparent}
+.conversation-modal .shelf-action:hover,.file-entry .save-png:hover{background:#8882}
+.conversation-modal .remove-local{font-size:13px}
+.conversation-modal footer{border-top:1px solid var(--ink-dddddd,#ddd);margin-top:14px;padding-top:15px}
+.conversation-modal footer button:first-child{padding-left:4px}
+.file-entry{flex-wrap:wrap}
+.file-entry+.file-entry{border-top:1px solid var(--ink-dddddd,#ddd)}
+.file-entry .archive-file{flex:1 1 200px;min-width:0}
+.file-entry .archive-file span{min-width:0}
+.file-list .file-entry .save-png{font:inherit;font-size:13px;border:0!important;border-radius:9px;padding:7px 10px;margin:5px 9px 5px auto;background:#8881;color:inherit}
+.file-entry [role=alert]{width:100%;padding:6px 10px}
+@media(max-width:480px){.conversation-modal .modal-inner{padding:16px}.stats b{font-size:15px}}
