@@ -75,7 +75,7 @@ try{
  await viewer.locator('.archive-upload img').evaluate(x=>x.decode())
  const raw=await viewer.evaluate(async()=>{
    const dir=await archiveSetting('directory')
-   for await(const f of dir.values())for await(const a of f.values())return (await a.getFile()).text()
+   for await(const f of dir.values())if(f.kind==='directory')for await(const a of f.values())return (await a.getFile()).text()
  })
  assert(!raw.includes('state=sample')&&!raw.includes('signed_path'))
  const files=JSON.parse(raw).messages[0].fragments[1].files

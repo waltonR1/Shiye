@@ -69,7 +69,7 @@ try{
  const status=await viewer.evaluate(async()=>{
    const dir=await archiveSetting('directory')
    const entries=[]
-   for await(const f of dir.values())for await(const a of f.values())entries.push([a.name.split('-')[0],(await a.getFile()).size])
+   for await(const f of dir.values())if(f.kind==='directory')for await(const a of f.values())entries.push([a.name.split('-')[0],(await a.getFile()).size])
    return entries
  })
  assert.deepEqual(status.map(x=>x[0]).sort(),compact?['capture']:['capture','delta'])

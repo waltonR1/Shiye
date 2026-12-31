@@ -1,6 +1,12 @@
 import {ref} from 'vue'
 export type Project={id:string,name:string}
 export type Layout={projects:Project[], assignments:Record<string,string>, names:Record<string,string>, folded:string[], hidden:string[], sources:Record<string,string>}
+export function savePersonal(key:string,value?:string){
+ if(localStorage.getItem(key)===(value??null))return
+ if(value===undefined)localStorage.removeItem(key)
+ else localStorage.setItem(key,value)
+ window.dispatchEvent(new Event('shiye-personal-change'))
+}
 const key='archive.layout.v1'
 const empty=():Layout=>({projects:[],assignments:{},names:{},folded:[],hidden:[],sources:{}})
 const safeId=(s:unknown)=>typeof s==='string'&&/^(?:[a-z][a-z0-9-]{0,39}\.)?[\w-]{1,160}$/.test(s)&&!(s in Object.prototype)
@@ -20,7 +26,7 @@ export function change(fn:(x:Layout)=>void){
  const x=read()
  fn(x)
  if(!valid(x))throw Error('项目设置无效，请检查名称和项目。')
- localStorage.setItem(key,JSON.stringify(x))
+ savePersonal(key,JSON.stringify(x))
  layout.value=x
 }
 export function rememberSources(sources:Record<string,string>,projects:Project[]=[]){
@@ -28,6 +34,7 @@ export function rememberSources(sources:Record<string,string>,projects:Project[]
  if(!pairs.length)return
  change(x=>{
   for(const [id,p] of pairs){
+   if(Object.hasOwn(x.assignments,id)&&!Object.hasOwn(x.sources,id))continue
    x.sources[id]=p
    const existing=x.projects.find(v=>v.id===p)
    if(existing?.name==='项目 '+p.slice(-6)){
@@ -52,7 +59,7 @@ export function remember(){
  let a=0,b=turns.length-1
  while(a<b){const mid=(a+b)>>1;if(turns[mid].getBoundingClientRect().bottom<74)a=mid+1;else b=mid}
  const el=turns[a]
- try{localStorage.setItem(reading+current,JSON.stringify({id:el.id,top:el.getBoundingClientRect().top,y:scrollY}))}catch{}
+ try{savePersonal(reading+current,JSON.stringify({id:el.id,top:el.getBoundingClientRect().top,y:scrollY}))}catch{}
 }
 function scroll(){clearTimeout(timer);timer=window.setTimeout(remember,180)}
 export function track(){
@@ -76,8 +83,8 @@ export function resume(id:string){
  })
 }
 const allowed=(k:string)=>k===key||k==='archive.theme'||k==='archive.active'||/^archive\.(?:v2|press\.v1|demo\.v1|read\.v1)\/.+$/.test(k)
-const snapshot=()=>Object.fromEntries(Object.keys(localStorage).filter(allowed).map(k=>[k,localStorage.getItem(k)!]))
-async function checksum(data:unknown){
+export const snapshot=()=>Object.fromEntries(Object.keys(localStorage).filter(allowed).sort().map(k=>[k,localStorage.getItem(k)!]))
+export async function checksum(data:unknown){
  const bytes=new TextEncoder().encode(JSON.stringify(data))
  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('')
 }
@@ -105,7 +112,7 @@ export async function inspectBackup(file:File){
  }
  return x.data as Record<string,string>
 }
-export function replaceBackup(data:Record<string,string>){
+export function applyPersonal(data:Record<string,string>){
  pauseReading()
  const old=snapshot()
  const write=(items:Record<string,string>)=>{
@@ -113,5 +120,9 @@ export function replaceBackup(data:Record<string,string>){
   for(const [k,v] of Object.entries(items))localStorage.setItem(k,v)
  }
  try{write(data)}catch(e){write(old);current=old['archive.active']||'';throw e}
+ layout.value=read()
+}
+export function replaceBackup(data:Record<string,string>){
+ applyPersonal(data)
  location.reload()
 }

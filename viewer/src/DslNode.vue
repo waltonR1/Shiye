@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {savePersonal} from './personal'
 import {foregroundOn,textInk,diagramInk} from './contrast.mts'
 import Picker from './Picker.vue'
 import {computed, inject, onMounted, onUnmounted, provide, ref} from 'vue';
@@ -44,8 +45,8 @@ async function press(){
   const value=isMarked.value?null:String(props.node._localChoice);
   window.dispatchEvent(new CustomEvent('archive-choice',{detail:{key:pressKey,value}}));
   try{
-    if(value===null)localStorage.removeItem(pressKey);
-    else localStorage.setItem(pressKey,value);
+    if(value===null)savePersonal(pressKey);
+    else savePersonal(pressKey,value);
   }catch{demoError.value=true;}
 }
 const canInteract=computed(()=>Boolean(props.node._action&&demoAction&&!attr('disabled',false)));
@@ -78,8 +79,8 @@ function resetChecklist() {
     const key=checklistPrefix+item.index;
     const value=item.original?false:null;
     try {
-      if(value===null) localStorage.removeItem(key);
-      else localStorage.setItem(key,String(value));
+      if(value===null) savePersonal(key);
+      else savePersonal(key,String(value));
     } catch { checkboxProblem.value='保存失败，刷新后可能丢失勾选。'; }
     window.dispatchEvent(new CustomEvent('archive-choice',{detail:{key,value}}));
   }
@@ -265,14 +266,14 @@ function chooseRadio(value:string) {
   radioLocal.value = next;
   window.dispatchEvent(new CustomEvent('archive-choice',{detail:{key:radioKey.value,value:next}}));
   try {
-    if (next === null) localStorage.removeItem(radioKey.value);
-    else localStorage.setItem(radioKey.value,next);
+    if (next === null) savePersonal(radioKey.value);
+    else savePersonal(radioKey.value,next);
   } catch { radioProblem.value = '保存失败，刷新后可能丢失这次修改。'; }
 }
 function clearRadio() {
   radioLocal.value = null;
   window.dispatchEvent(new CustomEvent('archive-choice',{detail:{key:radioKey.value,value:null}}));
-  try { localStorage.removeItem(radioKey.value); }
+  try { savePersonal(radioKey.value); }
   catch { radioProblem.value = '清除失败，请重试。'; }
 }
 
@@ -299,8 +300,8 @@ function toggleCheckbox() {
   checkboxLocal.value = next;
   window.dispatchEvent(new CustomEvent('archive-choice',{detail:{key:checkboxKey.value,value:next}}));
   try {
-    if (next === null) localStorage.removeItem(checkboxKey.value);
-    else localStorage.setItem(checkboxKey.value,String(next));
+    if (next === null) savePersonal(checkboxKey.value);
+    else savePersonal(checkboxKey.value,String(next));
   } catch { checkboxProblem.value = '保存失败，刷新后可能丢失勾选。'; }
 }
 
@@ -319,13 +320,13 @@ function saveNote(event:Event) {
   if(demoNote.value){runDemo(value);return;}
   noteLocal.value = value;
   window.dispatchEvent(new CustomEvent('archive-choice',{detail:{key:textareaKey.value,value}}));
-  try { localStorage.setItem(textareaKey.value,value); }
+  try { savePersonal(textareaKey.value,value); }
   catch { noteProblem.value = '补充意见保存失败。'; }
 }
 function clearNote() {
   noteLocal.value = null;
   window.dispatchEvent(new CustomEvent('archive-choice',{detail:{key:textareaKey.value,value:null}}));
-  try { localStorage.removeItem(textareaKey.value); } catch { /* ignore */ }
+  try { savePersonal(textareaKey.value); } catch { /* ignore */ }
 }
 
 function subscribe(handler:(e:Event)=>void){

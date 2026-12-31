@@ -4,11 +4,12 @@ import {platformName} from './archive-model.mjs'
 import Picker from './Picker.vue'
 import {computed,ref} from 'vue'
 import {Search,Folder,FolderOpen,FolderPlus,Ellipsis,Settings2,ChevronDown,ChevronRight,FileText,Download,Upload,X,PanelLeftClose,HardDrive,FolderSync,FolderInput,ArchiveRestore} from '@lucide/vue'
+import {conflict,stateStatus,resolvePersonal,saveNow} from './auto-personal'
 import {layout,localTitle,change,backup,inspectBackup,replaceBackup} from './personal'
 type Item={id:string,ids?:string[],data:{title:string,platform?:string,health?:any,point?:unknown}}
 const props=defineProps<{embedded:boolean,folder:string,busy:boolean,items:Item[],active:string,remove:(id:string)=>Promise<void>,exportMarkdown:(id:string,ids?:string[],name?:string)=>Promise<string>}>()
 const emit=defineEmits<{connect:[change?:boolean,rescan?:boolean],select:[id:string],close:[],search:[]}>()
-const version=(globalThis as any).chrome?.runtime?.getManifest?.().version||'0.16.1'
+const version=(globalThis as any).chrome?.runtime?.getManifest?.().version||'0.17.0'
 const connected=computed(()=>props.folder.startsWith('已连接'))
 const manual=props.embedded&&typeof Reflect.get(window,'showDirectoryPicker')!=='function'
 const statusLabel=computed(()=>!props.embedded?'本地预览':manual?'手动导入':connected.value?'目录已连接':props.folder.startsWith('重新')?'重新授权目录':'选择归档目录')
@@ -123,12 +124,18 @@ function restore(){
   <p v-if="manual">此浏览器不支持目录授权。采集结束后请手动导出 JSON，保留原文件，再通过「导入会话」打开。</p>
     <section v-else-if="embedded" class="storage-actions">
    <div class="folder-info"><HardDrive :size="18"/><strong>{{folder}}</strong></div>
+   <p class="personal-status" role="status">{{stateStatus}}</p>
+   <div v-if="conflict" class="restore-warning">
+    <button class="shelf-action" @click="resolvePersonal(true)">使用目录中的修改</button>
+    <button class="shelf-action" @click="resolvePersonal(false)">保留浏览器中的修改</button>
+   </div>
+   <button v-else-if="connected" class="shelf-action" :disabled="busy" @click="saveNow()"><FolderSync :size="17"/>立即保存个人修改</button>
    <button v-if="!connected" class="shelf-action" :disabled="busy" @click="directoryAction()"><FolderInput :size="17"/>{{statusLabel}}</button>
    <button v-if="connected" class="shelf-action" :disabled="busy" @click="directoryAction(false,true)"><FolderSync :size="17"/>检查并恢复会话</button>
    <button v-if="connected||folder.startsWith('重新')" class="shelf-action" :disabled="busy" @click="directoryAction(true)"><FolderInput :size="17"/>更换目录</button>
   </section>
   <ArchiveManager v-if="connected&&embedded&&!manual" :items="items" :busy="busy"/>
-  <p>备份项目分组、会话名称、阅读位置、选项、备注和控件修改。原始对话与附件请单独保留。</p>
+  <p>{{connected?'项目分类、选态、备注和阅读位置自动保存到归档目录。迁移时请复制整个目录。':'未连接目录时，个人修改只保存在浏览器中。'}} 也可单独导出一份备份。</p>
   <button class="shelf-action" @click="backup().catch(()=>error='备份失败')"><Download :size="17"/>备份本地修改</button>
   <label class="shelf-action restore-file"><Upload :size="17"/>从备份恢复<input type="file" accept=".json" @change="load"></label>
   <div v-if="pending" class="restore-warning">

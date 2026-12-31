@@ -25,7 +25,7 @@ export async function chooseDirectory(change=false){
     }
   }
   if(!await allowed(dir)&&await dir.requestPermission(mode)!=='granted')throw Error('目录未获得写入授权');
-  await archiveSetting('directory',dir);
+  await navigator.locks.request('shiye-personal',()=>archiveSetting('directory',dir));
 }
 export async function restore(importFiles,lookup,incremental=false){
   return navigator.locks.request('archive-apply',()=>restoreLocked(importFiles,lookup,incremental))

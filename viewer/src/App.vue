@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {startPersonal,watchPersonal,flushPersonal,stateProblem,stateStatus} from './auto-personal'
+import {savePersonal} from './personal'
 import Picker from './Picker.vue'
 import {computed, watch, nextTick, onMounted, onUnmounted, provide, ref, shallowRef} from 'vue';
 import {zip} from './zip.mts'
@@ -51,6 +53,8 @@ async function connect(change=false,rescan=false){
   try{
     if(!rescan)await chooseDirectory(change);
     folder.value=await directoryStatus();
+    const restored=await startPersonal()
+    if(restored)setTheme(localStorage.getItem('archive.theme')||'system')
     notifySync('正在检查归档目录…');
     await loadProjects(rememberSources);
     importError.value=''
@@ -58,8 +62,9 @@ async function connect(change=false,rescan=false){
     if(errors.length)importError.value=errors.length+' 项未恢复 · '+errors.slice(0,3).join('；')
     notifySync(count?'已恢复或更新 '+count+' 个会话':'已检查归档目录',true);
     const last=localStorage.getItem('archive.active');
-    if(!active.value&&library.value.length)await select(library.value.find(e=>e.id===last)?.id||library.value[0].id);
+    if((restored||!active.value)&&library.value.length)await select(library.value.find(e=>e.id===last)?.id||library.value[0].id);
     if(!importing.value)await receive();
+    await flushPersonal()
   }catch(e){notifySync(e instanceof Error?e.message:'未完成授权')}
   finally{saving.value=false}
 }
@@ -122,7 +127,7 @@ async function select(id:string,target='',query=''){
   if(ticket!==selection)return
   branchPath.value=null;branch.value=v.data.branches?.[0]||''
   active.value=id
-  try{localStorage.setItem('archive.active',id)}catch{}
+  try{savePersonal('archive.active',id)}catch{}
   conversationError.value='';mobileSidebarOpen.value=false
   start.value=from;end.value=until
   conversation.value=v.data;live.value={};restoreDemos(v.data,id)
@@ -428,7 +433,7 @@ provide('archive-demo-action',(messageId:string,action:unknown,value:unknown)=>{
     try {
       const key=demoStorageKey(scopeId.value);
       const saved=JSON.parse(localStorage.getItem(key)||'{}');
-      localStorage.setItem(key,JSON.stringify({...saved,[messageId]:state}));
+      savePersonal(key,JSON.stringify({...saved,[messageId]:state}));
     } catch { /* The current session still retains the new state. */ }
     return true;
   } catch {return false;}
@@ -454,7 +459,7 @@ const visibleCount = computed(() => {
 const theme=ref(localStorage.getItem('archive.theme')||'system')
 function setTheme(value:string){
  theme.value=value;document.documentElement.dataset.theme=value==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):value
- localStorage.setItem('archive.theme',value)
+ savePersonal('archive.theme',value)
 }
 setTheme(theme.value)
 const scheme=matchMedia('(prefers-color-scheme: dark)')
@@ -480,6 +485,7 @@ async function bottom(){
  }else if(end.value<total.value&&last)await select(active.value,last)
  window.scrollTo({top:document.documentElement.scrollHeight})
 }
+if(embedded)onUnmounted(watchPersonal())
 const untrack=track()
 const resize=new ResizeObserver(measure)
 onMounted(()=>{resize.observe(document.body);window.addEventListener('scroll',onScroll,{passive:true})})
@@ -546,7 +552,11 @@ async function copyMessage(message:Message){
 
 onMounted(async () => {
   window.addEventListener('archive-blocked',()=>importError.value='请关闭旧版查看器标签以完成升级。')
-  if(embedded){migration.value=await migrateState();await loadProjects(rememberSources)}
+  if(embedded){
+    migration.value=await migrateState()
+    if(await startPersonal())setTheme(localStorage.getItem('archive.theme')||'system')
+    await loadProjects(rememberSources)
+  }
   try {
     const store=await libraryStore()
     if(store.failed.length)importError.value=store.failed.length+' 个旧会话迁移失败，原数据已保留。'
@@ -560,7 +570,7 @@ onMounted(async () => {
     listen(receive,async()=>{migration.value=await migrateState()});
     await receive().catch(()=>{});
     if(folder.value.startsWith('已连接')){
-      if(library.value.some(e=>e.data.schemaVersion===3&&!e.data.health))await connect(false,true)
+      if(!library.value.length||library.value.some(e=>e.data.schemaVersion===3&&!e.data.health))await connect(false,true)
       else try{
         const {errors}=await restore(importFiles,lookup,true)
         if(errors.length)importError.value=errors.slice(0,3).join('；')
@@ -582,6 +592,7 @@ onMounted(async () => {
        <template #import><label class="open-file"><Plus :size="18"/><span>导入会话</span><input type="file" multiple accept=".json,application/json" @change="importLocal"></label></template>
       <p v-if="importError" class="sidebar-error" role="alert">{{importError}}</p>
       <p v-else-if="importNote||importing" role="status" style="padding:0 12px;font-size:13px">{{importing?'正在校验归档…':importNote}}</p>
+      <p v-if="stateProblem" class="sidebar-error" role="alert">{{stateStatus}}</p>
       <div v-if="syncNote||migration" class="storage-notice">
         <p v-if="syncNote" role="status">{{syncNote}}</p>
         <p v-if="migration">{{migration}}</p>
