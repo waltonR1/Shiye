@@ -1,4 +1,5 @@
 import {registry,inspectArchive,loadArchive} from '../archive/archive-model.mjs'
+import {combine as mergeBranches,findBase,messageTree} from '../archive/branches.mts'
 import {verifiedBytes} from '../archive/attachments.mjs'
 
 const fullName=/^capture-[a-f0-9]{64}\.json$/
@@ -58,7 +59,9 @@ export async function equivalent(dir,raw){
         const previous=await rebuild(prior)
         const current=await rebuild(raw)
         const richer=['saved','images','branches','icons'].some(k=>previous.health[k]>current.health[k])
-        if(richer&&current.point.key===previous.point.key)return item.handle.getFile()
+        if((richer||(previous.branches?.length||1)>(current.branches?.length||1))&&
+          previous.title===current.title&&previous.projectId===current.projectId&&
+          !previous.health.versionGaps&&current.point.key===previous.point.key)return item.handle.getFile()
       }
     }catch{/* Never reuse an unreadable file. */}
   }
@@ -66,7 +69,8 @@ export async function equivalent(dir,raw){
 export async function rebuild(raw){
   const data=await loadArchive(raw)
   check(data.point,'分页、消息或控件未通过校验')
-  for(const m of data.messages)for(const f of m.files||[])if(f.status==='saved')await verifiedBytes(f)
+  if(data.branches?.length>1)messageTree(data)
+  for(const m of [...data.messages,...data.hidden||[]])for(const f of m.files||[])if(f.status==='saved')await verifiedBytes(f)
   return data
 }
 async function plan(dir,items,combine){
@@ -74,14 +78,16 @@ async function plan(dir,items,combine){
   for(const item of items){
     const r=await read(item,dir.name)
     const meta=inspectArchive(r)
-    const entry={...item,n:meta.orderedIds.length,t:Date.parse(meta.exportedAt)||0,base:meta.baseKey,next:meta.nextKey}
+    const versions=r.versionHistory?.groups?.reduce((n,g)=>n+g.versions.length,0)||0
+    const entry={...item,versions,n:meta.orderedIds.length,t:Date.parse(meta.exportedAt)||0,base:meta.baseKey,next:meta.nextKey}
     if(item.full)full.push(entry)
     else deltas.push(entry)
   }
   check(full.length,'缺少全量包')
-  full.sort((a,b)=>b.n-a.n||b.t-a.t)
+  full.sort((a,b)=>b.n-a.n||b.versions-a.versions||b.t-a.t)
   const head=full[0]
   let raw=await read(head,dir.name),data=await rebuild(raw)
+  check(!data.health.versionGaps,'历史版本未核对')
   const {rowIndex,covers,prefixPoint,content,extend}=maintenance(raw)
   const index=rowIndex(raw),discard=[]
   for(const item of full.slice(1)){
@@ -116,19 +122,23 @@ async function plan(dir,items,combine){
       check(same(content(d),content(await read(other,dir.name))),'增量分支或资源冲突')
       discard.push(other)
     }
-    data=await loadArchive(d,data)
+    const previous=data
+    data=await loadArchive(d,findBase(previous,item.base))
+    if(previous.branches?.length>1||data.branches?.length>1)data=mergeBranches(previous,data)
     chain.push(item)
     if(combine)raw=extend(raw,d)
   }
   if(combine&&chain.length){
     raw.compaction={version:1,inputs:[head,...chain].map(i=>i.name)}
     const verified=await rebuild(raw)
+    check(same(verified.hidden||[],data.hidden||[])&&same(verified.paths||[],data.paths||[])&&
+      same(verified.branches||[],data.branches||[]),'合并后的分支与逐包恢复不一致')
     check(verified.projectId===data.projectId&&verified.point.key===data.point.key&&verified.title===data.title&&same(verified.records,data.records)&&same(verified.messages,data.messages),'合并结果与逐包恢复不一致')
     const text=JSON.stringify(raw),bytes=encode(text)
     const name='capture-'+await digest(bytes)+'.json'
-    return {discard:[...discard,...chain.reverse(),head],text,name,size:bytes.length,key:data.point.key}
+    return {discard:[...discard,...chain.reverse(),head],text,name,size:bytes.length,key:data.point.key,branches:data.branches}
   }
-  return {discard,size:0,key:data.point.key}
+  return {discard,size:0,key:data.point.key,branches:data.branches}
 }
 
 // A crash before close may leave a zero-byte file. Only reclaim our own placeholder.
@@ -153,7 +163,7 @@ async function writeFull(dir,p){
   check((await rebuild(raw)).point.key===p.key,'回读校验失败')
   await archiveSetting(key,null)
 }
-export async function organize(dir,{apply=false,automatic=false,dedup=true,compact=true,point,preview}={}){
+export async function organize(dir,{apply=false,automatic=false,dedup=true,compact=true,point,branches,preview}={}){
   const result={id:dir.name,count:0,deltas:0,size:0,reclaim:0,remove:0,merged:false,issue:'',token:''}
   try{
     if(apply)await recoverWrite(dir)
@@ -173,6 +183,7 @@ export async function organize(dir,{apply=false,automatic=false,dedup=true,compa
     const p=await plan(dir,items,combine)
     if(automatic&&!dedup&&(!p.name||p.discard.length!==deltas.length+1))return result
     if(automatic)check(p.key===point,'当前库与磁盘进度不同')
+    if(automatic&&branches?.length>1)check(branches.every(id=>p.branches?.includes(id)),'磁盘未覆盖当前库的全部分支')
     result.remove=p.discard.length;result.merged=!!p.name
     result.reclaim=Math.max(0,sum(p.discard)-p.size)
     if(!apply||!result.remove)return result

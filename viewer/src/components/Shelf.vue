@@ -9,7 +9,7 @@ import {layout,localTitle,change,backup,inspectBackup,replaceBackup} from '../st
 type Item={id:string,ids?:string[],data:{title:string,platform?:string,branches?:string[],health?:any,point?:unknown}}
 const props=defineProps<{embedded:boolean,folder:string,busy:boolean,items:Item[],active:string,remove:(id:string)=>Promise<void>,exportMarkdown:(id:string,ids?:string[],name?:string,allPaths?:boolean)=>Promise<string>}>()
 const emit=defineEmits<{connect:[change?:boolean,rescan?:boolean],select:[id:string],close:[],search:[]}>()
-const version=(globalThis as any).chrome?.runtime?.getManifest?.().version||'0.18.1'
+const version=(globalThis as any).chrome?.runtime?.getManifest?.().version||'0.18.2'
 const connected=computed(()=>props.folder.startsWith('已连接'))
 const directoryName=computed(()=>props.folder.replace(/^(已连接|重新授权) · /,'').trim()||'本地目录')
 const manual=props.embedded&&typeof Reflect.get(window,'showDirectoryPicker')!=='function'

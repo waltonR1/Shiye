@@ -142,3 +142,56 @@ test('automatic maintenance requires the current checkpoint and respects switche
   assert.equal((await organize(dir,opts)).remove,2)
   assert.equal(dir.files.size,1)
 })
+
+function history(...ids){
+  const versions=ids.map(id=>[row('a'),{...row(id),author:{role:'assistant'}}])
+  return {groups:[{anchor:'a',versions}],issues:[]}
+}
+test('resolved history and exact subsets retire only after checking all local branch tips',async()=>{
+  const dir=memory('fixture')
+  const unresolved={...initial(),versionHistory:{groups:[],issues:[{anchor:'a',reason:'timeout'}]}}
+  const partial={...initial(),versionHistory:history('one')}
+  const complete={...initial(),versionHistory:history('two','one')}
+  const base=await rebuild(complete)
+  const opts={automatic:true,apply:true,point:base.point.key,branches:base.branches}
+  dir.put(unresolved);dir.put(partial);dir.put(complete)
+  assert.equal((await organize(dir,{...opts,branches:[...base.branches,'missing']})).remove,0)
+  assert.equal((await organize(dir,{...opts,dedup:false})).remove,0)
+  assert.equal(dir.files.size,3)
+  assert.equal((await organize(dir,opts)).remove,2)
+  assert.deepEqual(dir.full(),complete)
+  assert(await equivalent(dir,partial))
+  assert(await equivalent(dir,unresolved))
+  const d=await delta(base,'append')
+  d.trace=['x'.repeat(10000)]
+  dir.put(d)
+  const result=await organize(dir,{...opts,point:d.nextKey,branches:['append','one','two']})
+  assert.equal(result.issue,'')
+  assert.equal(result.remove,2)
+  const fresh=await rebuild(dir.full())
+  assert.deepEqual(fresh.hidden,base.hidden)
+  assert.deepEqual(fresh.paths.slice(0,-1),base.paths.slice(0,-1))
+  assert.equal(fresh.point.key,d.nextKey)
+  assert.equal((await mergeDelta(fresh,await delta(fresh,'again'))).messages.length,3)
+})
+test('branch conflicts, unresolved anchors, exclusive files, images and controls block retirement',async()=>{
+  const full={...initial(),versionHistory:history('one','two'),exportedAt:'2026-03-01'}
+  const changed=history('one')
+  changed.groups[0].versions[0][1].content.parts=['changed']
+  for(const change of [
+    {versionHistory:history('other')},{versionHistory:changed},
+    {versionHistory:{groups:[],issues:[{anchor:'other'}]}},
+    {files:[{messageId:'a',fileId:'other',name:'private.txt'}]},
+    {branchImages:{a:[{data:'unique'}]}},
+    {snapshots:{a:{...snapshot,controls:[{checked:true}]}}}
+  ]){
+    const old={...initial(),versionHistory:history('one'),...change}
+    const dir=memory('fixture')
+    dir.put(full)
+    assert(!await equivalent(dir,old))
+    dir.put(old)
+    const result=await organize(dir,{apply:true,automatic:true,point:(await rebuild(full)).point.key})
+    assert(result.issue)
+    assert.equal(dir.files.size,2)
+  }
+})

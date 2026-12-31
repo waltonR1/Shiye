@@ -89,8 +89,29 @@ function extend(base,d){
   check(out.network.complete,'合并分页不连续')
   return out
 }
+// Compare whole raw paths under the same prompt. A resolved diagnostic is
+// disposable only when the replacement actually captured that prompt.
+function coversHistory(old,next){
+  if(!old||same(old,next))return
+  const valid=h=>h&&Array.isArray(h.groups)&&Array.isArray(h.issues)&&
+    Object.keys(h).every(k=>k==='groups'||k==='issues')
+  check(valid(old)&&valid(next)&&!next.issues.length,'历史版本未核对')
+  const groups=new Map(next.groups.map(g=>[g.anchor,g]))
+  check(groups.size===next.groups.length,'重复的历史版本入口')
+  for(const issue of old.issues){
+    check(Object.keys(issue).every(k=>k==='anchor'||k==='reason')&&
+      groups.get(issue.anchor)?.versions?.length,'原版本入口尚未补齐')
+  }
+  for(const group of old.groups){
+    const target=groups.get(group.anchor)
+    const {versions,displayed,...meta}=group
+    check(target&&versions.length&&Object.keys(meta).every(k=>same(meta[k],target[k]))&&
+      (!displayed||displayed===target.displayed||versions.some(path=>path.some(m=>m.id===displayed)))&&
+      versions.every(path=>target.versions.some(other=>same(path,other))),'存在独有或冲突的历史版本')
+  }
+}
 function covers(old,next,index){
-  if(old.versionHistory)check(same(old.versionHistory,next.versionHistory),'存在不同的历史版本')
+  coversHistory(old.versionHistory,next.versionHistory)
   const ids=old.network.orderedIds,at=next.network.orderedIds.indexOf(ids[0])
   check(at>=0&&same(ids,next.network.orderedIds.slice(at,at+ids.length)))
   for(const row of rows(old))check(same(row,index.get(row.id)),'存在不同原文或分支')

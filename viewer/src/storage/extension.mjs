@@ -149,10 +149,10 @@ export function drain(importFiles,entries,status){
       }else status('已落盘，未合并，请核对缺项或历史版本');
       await archiveSetting('receipt/'+id,{saved:true,ok:!!ok,count:data?.n,warning:data?.health?.warning});
       await archiveQueue('readwrite',s=>s.delete(id));
-      if(ok&&data?.point&&!(data.branches?.length>1)&&(options.dedup||options.compact)){
+      if(ok&&data?.point&&(options.dedup||options.compact)){
         try{
           const folder=await dir.getDirectoryHandle(pkg.id)
-          const r=await organize(folder,{...options,automatic:true,apply:true,point:data.point.key})
+          const r=await organize(folder,{...options,automatic:true,apply:true,point:data.point.key,branches:data.branches})
           if(r.issue)status('已保存 · 归档整理待检查 · '+r.issue)
           else if(r.remove)status('已保存并整理归档 · 移除 '+r.remove+' 个旧包',true)
         }catch{status('已保存 · 请在本地数据中检查归档')}
