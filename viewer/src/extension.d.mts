@@ -14,3 +14,9 @@ export function legacyText(data:unknown):Promise<Map<string,string>>;
 export function forgetPoint(id:string):Promise<void>
 
 export function legacySources(data:unknown,needed:unknown[]):Promise<Map<string,{row:unknown,records:unknown[],snapshot:unknown}>>;
+
+export type ArchiveOptions={dedup:boolean,compact:boolean}
+export type Review={root:unknown,rows:{id:string,count:number,deltas:number,size:number,reclaim:number,remove:number,merged:boolean,issue:string,token:string}[]}
+export function preferences():Promise<ArchiveOptions>
+export function setPreferences(v:ArchiveOptions):Promise<void>
+export function manageArchive(preview?:Review):Promise<Review>

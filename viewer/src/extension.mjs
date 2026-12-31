@@ -1,3 +1,4 @@
+import {organize,equivalent} from './organize.mjs'
 import '../../extension/local.js';
 
 export const embedded=location.protocol==='chrome-extension:';
@@ -26,6 +27,9 @@ export async function chooseDirectory(change=false){
   await archiveSetting('directory',dir);
 }
 export async function restore(importFiles,lookup,incremental=false){
+  return navigator.locks.request('archive-apply',()=>restoreLocked(importFiles,lookup,incremental))
+}
+async function restoreLocked(importFiles,lookup,incremental){
   const dir=await read()
   if(!await allowed(dir))throw Error('请先授权归档目录')
   const errors=[]
@@ -94,12 +98,16 @@ export async function migrateState(){
   await archiveSetting('migration',{skipped,time:old.time});
   return message;
 }
-async function saveFile(root,pkg){
+async function saveFile(root,pkg,dedup){
   if(!/^\w[\w-]{0,127}$/.test(pkg.id))throw Error('非法会话编号');
   const text=pkg.parts.join('');
   const raw=JSON.parse(text);
   if(raw.conversationId!==pkg.id||await hash(new TextEncoder().encode(text))!==pkg.digest)throw Error('传输校验失败');
   const dir=await root.getDirectoryHandle(pkg.id,{create:true});
+  if(dedup){
+    const prior=await equivalent(dir,raw)
+    if(prior)return {file:prior,raw,reused:true}
+  }
   const name=(raw.kind==='archive-delta-v1'?'delta-':'capture-')+pkg.digest+'.json';
   const handle=await dir.getFileHandle(name,{create:true});
   const prior=await handle.getFile();
@@ -127,17 +135,26 @@ export function drain(importFiles,entries,status){
     }
     for(const {id} of items.sort((a,b)=>a.time-b.time)){
       const pkg=await archiveQueue('readonly',s=>s.get(id));
-      let file
-      try{file=(await saveFile(dir,pkg)).file}catch{failed++;continue}
+      let file,reused
+      const options=await preferences()
+      try{({file,reused}=await saveFile(dir,pkg,options.dedup))}catch{failed++;continue}
       const ok=await importFiles([file],true);
       const data=await entries(pkg.id);
       if(ok&&data?.point){
         const result=await commit(data.point);
         if(!result?.ok)throw Error('采集位置尚未同步');
-        status('已更新「'+data.title+'」'+(data.health?.warning?' · 有资源缺项，详见会话设置':''),true);
+        status((reused?'已复用归档「':'已更新「')+data.title+'」'+(data.health?.warning?' · 有资源缺项，详见会话设置':''),true);
       }else status('已落盘，未合并，请核对缺项或历史版本');
       await archiveSetting('receipt/'+id,{saved:true,ok:!!ok,count:data?.n,warning:data?.health?.warning});
       await archiveQueue('readwrite',s=>s.delete(id));
+      if(ok&&data?.point&&(options.dedup||options.compact)){
+        try{
+          const folder=await dir.getDirectoryHandle(pkg.id)
+          const r=await organize(folder,{...options,automatic:true,apply:true,point:data.point.key})
+          if(r.issue)status('已保存 · 归档整理待检查 · '+r.issue)
+          else if(r.remove)status('已保存并整理归档 · 移除 '+r.remove+' 个旧包',true)
+        }catch{status('已保存 · 请在本地数据中检查归档')}
+      }
     }
     if(failed)throw Error(failed+' 个采集包写入失败，已保留待重试')
   });
@@ -210,4 +227,27 @@ async function legacyRows(data,rows,extract){
 export async function forgetPoint(id){
  const result=await chrome.runtime.sendMessage({type:'archive-forget',id})
  if(!result?.ok)throw Error('采集位置未清除')
+}
+
+export async function preferences(){
+  return {dedup:true,compact:true,...await archiveSetting('organizeOptions')}
+}
+export async function setPreferences(value){
+  return archiveSetting('organizeOptions',{dedup:!!value.dedup,compact:!!value.compact})
+}
+export async function manageArchive(preview){
+  return navigator.locks.request('archive-apply',async()=>{
+    const root=await read()
+    if(!await allowed(root))throw Error('请重新授权归档目录')
+    if(preview&&!await root.isSameEntry(preview.root))throw Error('目录已更换，请重新检查')
+    const rows=[]
+    for await(const dir of root.values()){
+      if(dir.kind!=='directory'||!/^\w[\w-]{0,127}$/.test(dir.name))continue
+      const old=preview?.rows.find(r=>r.id===dir.name)
+      if(preview&&!old?.remove)continue
+      const row=await organize(dir,{apply:!!preview,preview:old?.token})
+      if(row.count||row.issue)rows.push(row)
+    }
+    return {root,rows}
+  })
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ArchiveManager from './ArchiveManager.vue'
 import Picker from './Picker.vue'
 import {computed,ref} from 'vue'
 import {Search,Folder,FolderOpen,FolderPlus,Ellipsis,Settings2,ChevronDown,ChevronRight,FileText,Download,Upload,X,PanelLeftClose,HardDrive,FolderSync,FolderInput,ArchiveRestore} from '@lucide/vue'
@@ -6,7 +7,7 @@ import {layout,localTitle,change,backup,inspectBackup,replaceBackup} from './per
 type Item={id:string,ids?:string[],data:{title:string,health?:any,point?:unknown}}
 const props=defineProps<{embedded:boolean,folder:string,busy:boolean,items:Item[],active:string,remove:(id:string)=>Promise<void>,exportMarkdown:(id:string,ids?:string[],name?:string)=>Promise<string>}>()
 const emit=defineEmits<{connect:[change?:boolean,rescan?:boolean],select:[id:string],close:[],search:[]}>()
-const version=(globalThis as any).chrome?.runtime?.getManifest?.().version||'0.13.1'
+const version=(globalThis as any).chrome?.runtime?.getManifest?.().version||'0.14.0'
 const connected=computed(()=>props.folder.startsWith('已连接'))
 const manual=props.embedded&&typeof Reflect.get(window,'showDirectoryPicker')!=='function'
 const statusLabel=computed(()=>!props.embedded?'本地预览':manual?'手动导入':connected.value?'目录已连接':props.folder.startsWith('重新')?'重新授权目录':'选择归档目录')
@@ -125,6 +126,7 @@ function restore(){
    <button v-if="connected" class="shelf-action" :disabled="busy" @click="directoryAction(false,true)"><FolderSync :size="17"/>检查并恢复会话</button>
    <button v-if="connected||folder.startsWith('重新')" class="shelf-action" :disabled="busy" @click="directoryAction(true)"><FolderInput :size="17"/>更换目录</button>
   </section>
+  <ArchiveManager v-if="connected&&embedded&&!manual" :items="items" :busy="busy"/>
   <p>备份项目分组、会话名称、阅读位置、选项、备注和控件修改。原始对话与附件请单独保留。</p>
   <button class="shelf-action" @click="backup().catch(()=>error='备份失败')"><Download :size="17"/>备份本地修改</button>
   <label class="shelf-action restore-file"><Upload :size="17"/>从备份恢复<input type="file" accept=".json" @change="load"></label>
