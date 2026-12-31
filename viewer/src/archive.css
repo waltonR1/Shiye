@@ -367,3 +367,36 @@ button { color: inherit; }
 .ds-inline-icon[data-color=success]{color:light-dark(#00662e,#80e7ae)}
 
 .shared-image-note{position:absolute;right:6px;bottom:6px;border-radius:8px;padding:3px 7px;color:#fff;background:#111e;font-size:12px;line-height:16px;pointer-events:none}
+
+
+/* Offline file citations */
+.thread .ds-filecite{
+ display:inline-flex;align-items:center;gap:4px;vertical-align:middle;max-width:min(26em,95%);
+ margin:0 3px;padding:2px 7px;border:0;border-radius:999px;
+ font-family:inherit;font-size:11px;font-weight:500;line-height:17px;
+ color:var(--muted);background:var(--user-bg);cursor:pointer
+}
+.thread .ds-filecite span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.thread .ds-filecite::before{content:"";width:10px;height:12px;flex:none;border:1px solid;border-radius:3px;
+ background:linear-gradient(currentColor,currentColor) center 38%/5px 1px no-repeat,linear-gradient(currentColor,currentColor) center 64%/4px 1px no-repeat}
+.thread .ds-filecite:is(:hover,:focus-visible){color:var(--text);background:var(--edge)}
+.citation-preview{width:min(760px,94vw);padding:0;border:1px solid var(--edge);border-radius:20px;color:var(--text);background:var(--surface);box-shadow:0 12px 56px #0003}
+.citation-preview::backdrop{background:#0005}
+.citation-preview section{padding:18px 20px}
+.citation-preview header{display:flex;gap:9px;align-items:center;overflow-wrap:anywhere}
+.citation-preview header svg{flex:none}
+.citation-preview header button{margin-left:auto;display:grid;place-items:center;border:0;border-radius:50%;width:32px;height:32px;background:transparent;color:inherit;cursor:pointer}
+.citation-preview header button:hover{background:var(--edge)}
+.citation-preview p{font-size:13px;color:var(--muted);margin:4px 0 12px}
+.citation-lines,.citation-preview pre{overflow:auto;max-height:60vh;overscroll-behavior:contain;background:var(--paper);border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.citation-lines>div{display:grid;grid-template-columns:4em 1fr;padding:6px 12px 6px 0;border-bottom:1px solid var(--edge);font:13px/1.7 monospace}
+.citation-lines span{padding-right:12px;text-align:right;color:var(--muted);user-select:none}
+.citation-lines code{min-width:0;color:inherit;background:none}
+
+.thread .web-cite::before{border-radius:50%;height:10px}
+.citation-links{max-height:60vh;overflow:auto;overscroll-behavior:contain}
+.citation-links a{color:var(--text);display:block;padding:10px 4px;overflow-wrap:anywhere;text-decoration:none;border-top:1px solid var(--edge)}
+.citation-links a:hover{text-decoration:underline}
+.citation-links small{display:block;color:var(--muted);margin-top:4px}
+
+.archive-interruption{display:block;color:var(--muted);margin-top:14px;font-size:13px}

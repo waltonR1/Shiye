@@ -1,3 +1,4 @@
+import {blockText} from './markdown.mjs'
 import {parseDocument,DomUtils} from 'htmlparser2';
 import {projectConversation,updateMessage} from './project-conversation.mjs';
 import {bindFiles} from './attachments.mjs';
@@ -32,7 +33,7 @@ function ordered(pack){
     seen.add(m.id);
   }
   if(map.size)throw Error('存在未连通的历史分页');
-  return {conversation:{id,title:latest.title||id},messages:messages.filter(m=>
+  return {conversation:{id,title:latest.title||id},records:messages,messages:messages.filter(m=>
     !m.metadata?.is_visually_hidden_from_conversation&&(m.author.role==='user'||
     m.author.role==='assistant'&&(!m.channel||m.channel==='final')&&(!m.recipient||m.recipient==='all')&&
     !['thoughts','reasoning_recap'].includes(m.content.content_type)))};
@@ -168,6 +169,31 @@ function observedState(nodes,e){
   return observed;
 }
 
+// Keep the source intact. Only accept a static prefix if its entire visible
+// text agrees with the captured page and the server recorded interruption.
+export function recoverInterrupted(m,row,snapshot){
+  const finish=row?.metadata?.finish_details
+  if(finish?.type!=='interrupted'||m.role!=='assistant'||!m.projection?.fallback)return
+  m.interruption=finish.reason==='client_stopped'?'client_stopped':'interrupted'
+  if(!snapshot?.text?.trim()||!snapshot.dom)return
+  const recovery={}
+  const partial=updateMessage(m,{},recovery)
+  if(!recovery.cut||partial.projection.fallback||partial.projection.unresolved.length)return
+  const allowed=new Set(['card','row','box','grid','grid-item','title','caption','spacer','divider','text','badge','icon','br'])
+  const nodes=elements(partial.blocks)
+  if(!nodes.length||nodes.some(n=>!allowed.has(n.tag)))return
+  const compact=s=>s.replace(/[\s\u200b]/g,'')
+  const expected=snapshot.text.replace(/^ChatGPT 说：\s*/,'')
+  if(!compact(expected)||compact(partial.blocks.map(blockText).join(''))!==compact(expected))return
+  const tags=[...snapshot.dom.matchAll(/data-d-component="([^"]+)"/g)].map(match=>match[1])
+  if(!tags.length||tags.some(t=>!allowed.has(t)))return
+  const layout=tags.filter(t=>['card','row','box','grid','grid-item','spacer','divider'].includes(t))
+  if(layout.join(',')!==nodes.map(n=>n.tag).filter(t=>['card','row','box','grid','grid-item','spacer','divider'].includes(t)).join(','))return
+  m.blocks=partial.blocks
+  m.projection={...partial.projection,partial:true}
+  delete m.fallbackText
+}
+
 export function importConversation(raw){
   if(raw?.version!==3)return projectConversation(raw);
   const source=ordered(raw);
@@ -211,6 +237,7 @@ export function importConversation(raw){
     if(m.role==='assistant'&&!m.projection.fallback&&['text','multimodal_text'].includes(m.type))
       Object.assign(m,updateMessage(m,{}));
     if(m.media?.length)m.source=m.details.content.parts?.filter(v=>typeof v==='string').join('\n\n')||'';
+    recoverInterrupted(m,byId.get(m.id),raw.snapshots?.[m.id])
     if(m.projection.fallback&&raw.snapshots?.[m.id]?.text?.trim())m.fallbackText=raw.snapshots[m.id].text;
   }
   return data;

@@ -12,3 +12,5 @@ export function loadProjects(apply:Function):Promise<void>;
 export function legacyText(data:unknown):Promise<Map<string,string>>;
 
 export function forgetPoint(id:string):Promise<void>
+
+export function legacySources(data:unknown,needed:unknown[]):Promise<Map<string,{row:unknown,records:unknown[],snapshot:unknown}>>;

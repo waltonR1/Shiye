@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "拾页 · 本地对话归档",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "minimum_chrome_version": "116",
   "options_page": "viewer/index.html",
   "description": "在本机保存 ChatGPT 对话，离线阅读、搜索、整理项目和导出 Markdown。",

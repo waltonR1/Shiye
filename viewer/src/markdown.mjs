@@ -1,7 +1,7 @@
 import {parseDocument,DomUtils} from 'htmlparser2'
 
 // Read only the archived projection. Never consult the live DOM or local choices.
-function blockText(node){
+export function blockText(node){
   if(!node)return ''
   if(typeof node.html==='string'){
     const doc=parseDocument(node.html)
@@ -84,7 +84,11 @@ export function markdown(data,extra=new Map()){
         lines.push('> 归档注：无可用页面快照文字，以下为归档内容转换，动态组件可能不完整。','')
         body=m.blocks?.map(blockText).join('\n\n').trim()||m.source
       }
-      if(m.projection?.fallback)lines.push('> 归档注：组件内容中断或解析失败，请核对原始记录。','')
+      if(m.interruption)lines.push('> 归档注：原回复生成中断，仅保留已返回的内容。','')
+      else if(m.projection?.fallback)lines.push('> 归档注：组件内容中断或解析失败，请核对原始记录。','')
+    }
+    for(const cite of m.fileCites||[]){
+      if(!cite.links)lines.push('> 文件引用 · '+[cite.name,cite.range].filter(Boolean).join(' · ').replace(/[\r\n]/g,' '),'')
     }
     const files=new Set([...(m.details?.attachments||[]),...(m.files||[])].map(f=>f.name).filter(Boolean))
     if(files.size)lines.push('> 附件引用：'+[...files].join('、'),'')

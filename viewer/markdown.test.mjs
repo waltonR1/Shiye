@@ -175,3 +175,80 @@ test('仅在同一循环模板和同一查询下标注复用，不跨图位借�
  assert.equal(images[1]._sharedImage,true)
  assert.equal(images[2]._images[0],null)
 })
+
+
+import {resolveFileCitation,withArchivedFile} from './src/file-citations.mjs'
+import {projectConversation as projectCites,updateMessage as redrawCites} from './src/project-conversation.mjs'
+function fixture(text,parts=['[L4] alpha\n[L5] beta']){
+ const state={refid:'r',file_name:'notes.md',file_id:'v2',file_action_payload:{input_pointer:{message_id:'tool'}}}
+ const tool={id:'tool',author:{role:'tool'},content:{parts,content_type:'multimodal_text'}}
+ const reply={id:'reply',author:{role:'assistant'},content:{parts:[text],content_type:'text'},
+  metadata:{model_dil_v2:{appData:{opGenui:{componentResults:{one:{state}}}}}}}
+ return {conversation:{id:'notes'},messages:[tool,reply]}
+}
+test('文件引用只显示指定行，刷新组件与导出保留文件名及范围',()=>{
+ const conversation=projectCites(fixture('示例<FileCite ref="r" line_range_start={5} line_range_end={5}/>'))
+ const m=conversation.messages[1]
+ assert.deepEqual(m.fileCites[0].rows,[{number:5,text:'beta'}])
+ assert.deepEqual(redrawCites(m,{}).fileCites,m.fileCites)
+ assert.match(m.blocks[0].html,/ds-filecite/)
+ assert.match(markdown(conversation).text,/notes\.md · 第 5 行/)
+})
+test('无法核实的引用只保留文件名与行号，代码示例保持原文',()=>{
+ const tag='<FileCite ref="r" line_range_start={9} line_range_end={11}/>'
+ const m=projectCites(fixture(tag+'\n\n'+String.fromCharCode(96)+tag+String.fromCharCode(96))).messages[1]
+ assert.equal(m.fileCites.length,1)
+ assert.equal(m.fileCites[0].name,'notes.md')
+ assert.equal(m.fileCites[0].range,'第 9–11 行')
+ assert.equal(m.fileCites[0].rows.length,0)
+ assert.match(m.blocks[0].html,/&lt;FileCite/)
+})
+test('相同行号正文冲突不拼接，文件名作为纯文本',()=>{
+ const raw=fixture('<FileCite ref="r"/>',['[L1] xx\n[L1] yy'])
+ raw.messages[1].metadata.model_dil_v2.appData.opGenui.componentResults.one.state.file_name='<img onerror=alert(1)>'
+ const m=projectCites(raw).messages[1]
+ assert.equal(m.fileCites[0].rows.length,0)
+ assert.doesNotMatch(m.blocks[0].html,/<img/)
+})
+test('附件按 ID、名称、摘要和正文一致性核实，拒绝同名不同版本',async()=>{
+ const raw=fixture('test',[])
+ const cite=resolveFileCitation(raw.messages[1],raw.messages,'r',{line_range_start:1,line_range_end:2})
+ const text='a\nb',sha256=Buffer.from(await crypto.subtle.digest('SHA-256',Buffer.from(text))).toString('hex')
+ const f={fileId:'v2',name:'notes.md',status:'saved',size:3,bytes:btoa(text),sha256}
+ assert.equal((await withArchivedFile(cite,[{...f,fileId:'v1'}])).rows.length,0)
+ assert.equal((await withArchivedFile(cite,[{...f,sha256:'invalid'}])).rows.length,0)
+ assert.equal((await withArchivedFile(cite,[f])).rows.length,2)
+})
+test('旧版网页引用仅显示匹配的 HTTP 来源',()=>{
+ const marker='\ue200genui\ue202{"citation":{"ref":"test"}}\ue201'
+ const raw=fixture('参考'+marker)
+ raw.messages[1].metadata.content_references=[{matched_text:marker,type:'grouped_webpages',items:[{url:'javascript:alert(1)'},{url:'https://example.org'}]}]
+ const m=projectCites(raw).messages[1]
+ assert.deepEqual(m.fileCites[0].links.map(s=>s.host),['example.org'])
+ assert.doesNotMatch(m.blocks[0].html,/genui|javascript:/)
+})
+
+import {recoverInterrupted} from './src/import-capture.mjs'
+test('仅恢复原站明确中断、结构与文字均有快照佐证的静态部分',()=>{
+ const text='# 进度\n\n<card><row><title>任务</title><spacer/><caption>0 / 3</caption></row><box height={2}/>{#each ["abc","def'
+ const raw=fixture(text)
+ const row=raw.messages[1]
+ const snap={text:'进度\n任务\n0 / 3',dom:['title','card','row','title','spacer','caption','box'].map(t=>'<div data-d-component="'+t+'"></div>').join('')}
+ const m=projectCites(raw).messages[1]
+ m.fallbackText=snap.text
+ recoverInterrupted(m,row,snap)
+ assert.equal(m.projection.fallback,true)
+ row.metadata.finish_details={type:'interrupted',reason:'client_stopped'}
+ for(const invalid of [{...snap,text:snap.text+'更多'}, {...snap,dom:snap.dom.replace('box','checkbox')}]){
+  recoverInterrupted(m,row,invalid)
+  assert.equal(m.projection.fallback,true)
+  assert.equal(m.fallbackText,snap.text)
+ }
+ recoverInterrupted(m,row,snap)
+ assert.equal(m.interruption,'client_stopped')
+ assert.equal(m.projection.partial,true)
+ assert.equal(m.fallbackText,undefined)
+ assert.equal(m.blocks.at(-1).component.tag,'card')
+ assert.equal(m.source,text)
+ assert.equal(row.content.parts[0],text)
+})

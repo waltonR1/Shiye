@@ -9,14 +9,14 @@ const componentTags = new Set([
   'divider', 'spacer', 'icon', 'list', 'list-item', 'radio-group', 'radio',
   'textarea', 'button', 'checkbox', 'label', 'svg', 'asyncimagegroup', 'asyncimage',
   'segmented-control', 'input', 'select', 'slider', 'pressable', 'strikethrough',
-  'chart', 'table', 'table-row', 'table-cell', 'cite', 'br','form','entity','memorycite','link','writingblock'
+  'chart', 'table', 'table-row', 'table-cell', 'cite','filecite', 'br','form','entity','memorycite','link','writingblock'
 ]);
 const svgTags = new Set([
   'g', 'path', 'rect', 'circle', 'line', 'polyline', 'polygon', 'ellipse', 'text',
   'tspan', 'defs', 'marker', 'lineargradient', 'radialgradient', 'stop', 'clippath',
   'mask', 'use', 'image', 'foreignobject'
 ]);
-const voidTags = new Set(['divider', 'spacer', 'input', 'slider', 'chart', 'cite', 'br', 'asyncimage']);
+const voidTags = new Set(['divider', 'spacer', 'input', 'slider', 'chart', 'cite','filecite', 'br', 'asyncimage']);
 
 function decodeEntities(value) {
   return value
@@ -24,7 +24,7 @@ function decodeEntities(value) {
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 }
 
-function protectedRanges(source) {
+export function protectedRanges(source) {
   const ranges = [];
   const lines = source.split('\n');
   let offset = 0;
@@ -116,7 +116,7 @@ function findTagEnd(source, start) {
   throw new Error('组件开始标签没有结束');
 }
 
-export function parseDsl(source, {rootOnly = true} = {}) {
+export function parseDsl(source, {rootOnly = true, recovery} = {}) {
   const text = String(source || '').replace(/\r\n?/g, '\n');
   const protected_ = protectedRanges(text);
   let protectedIndex = 0;
@@ -145,6 +145,8 @@ export function parseDsl(source, {rootOnly = true} = {}) {
     if (selfClosing || voidTags.has(lower)) return node;
     const result = readNodes(stop => stop.type === 'closing' && stop.tag.toLowerCase() === lower, isSvg || svgContext, false);
     node.children = result.nodes;
+    // Only layout containers may survive an interrupted control header.
+    if (!result.stop && recovery?.cut && ['card','row','grid','grid-item','box'].includes(lower)) return node;
     if (result.stop?.type !== 'closing') throw new Error('组件 <' + tag + '> 缺少结束标签');
     consumeStop(result.stop);
     return node;
@@ -225,6 +227,14 @@ export function parseDsl(source, {rootOnly = true} = {}) {
       if (isProtected(index_)) { buffer += text[index_++]; continue; }
       if (text.startsWith('{#each', index_) || text.startsWith('{#if', index_)) {
         flush();
+        if(recovery){
+          try { skipBalanced(text,index_); }
+          catch {
+            recovery.cut=true;
+            index_=text.length;
+            return {nodes,stop:null};
+          }
+        }
         const node = readControl(rootOnly, svgContext);
         if (node) nodes.push(node); else buffer += text[index_++];
         continue;
@@ -254,7 +264,7 @@ export function parseDsl(source, {rootOnly = true} = {}) {
         if (closing) { buffer += text[index_++]; continue; }
         const match = text.slice(index_ + 1).match(/^([A-Za-z][\w:-]*)/);
         const lower = match?.[1].toLowerCase();
-        const inlineAtRoot = new Set(['badge', 'icon', 'cite', 'strikethrough', 'text', 'title', 'caption','entity','memorycite','link']);
+        const inlineAtRoot = new Set(['badge', 'icon', 'cite','filecite', 'strikethrough', 'text', 'title', 'caption','entity','memorycite','link']);
         const lineStart = text.lastIndexOf('\n', index_ - 1) + 1;
         const atLineStart = !text.slice(lineStart, index_).trim();
         const rootBlock = !inlineAtRoot.has(lower) || (['text', 'title', 'caption'].includes(lower) && atLineStart);

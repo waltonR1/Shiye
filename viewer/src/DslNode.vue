@@ -175,7 +175,8 @@ function styleFor(node:DNode) {
     Object.assign(style,borderCss(a.border));
     if (a.flex !== undefined) style.flex = typeof a.flex === 'number' ? String(a.flex) + ' 1 0%' : String(a.flex);
     if (a.width !== undefined) style.width = String(a.width) === '100%' ? '100%' : px(a.width,'auto');
-    if (a.height !== undefined) style.height = px(a.height,'auto');
+    // Explicit box heights are CSS pixels. Gap and padding use spacing units.
+    if (a.height !== undefined) style.height = tag==='box'&&typeof a.height==='number'?a.height+'px':px(a.height,'auto');
     if (a.size !== undefined) { style.width = px(a.size,'auto'); style.height = px(a.size,'auto'); }
     if (a.clip) style.overflow = 'hidden';
     if (a.align) style.alignItems = String(a.align);

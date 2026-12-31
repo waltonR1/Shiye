@@ -9,15 +9,17 @@ import {FileText, PanelLeftOpen, Plus, ArrowDown, X, Check, Search, Minus, PlusC
 import DslNode from './DslNode.vue';
 import {libraryStore} from './library';
 import {markdown,filename} from './markdown.mjs';
-import {forgetPoint,legacyText,loadProjects,embedded,directoryStatus,chooseDirectory,restore,migrateState,commit,drain,listen} from './extension.mjs';
-import {importConversation} from './import-capture.mjs';
+import {forgetPoint,legacyText,legacySources,loadProjects,embedded,directoryStatus,chooseDirectory,restore,migrateState,commit,drain,listen} from './extension.mjs';
+import {importConversation,recoverInterrupted} from './import-capture.mjs';
 import {health,indexCapture,mergeDelta} from './increment.mjs';
+import {withArchivedFile} from './file-citations.mjs'
 import {supplement,verifiedBytes,type Attachment} from './attachments.mjs';
 import {applyStateAction,projectConversation,updateMessage} from './project-conversation.mjs';
 
 type DNode = {type:string;tag?:string;attrs?:Record<string,unknown>;children?:DNode[];html?:string;value?:string;source?:string;reason?:string};
 type Block = {html:string}|{component:DNode}|{unresolved:DNode};
-type Message = {id:string;role:string;type:string;channel?:string;time?:number;blocks:Block[];source:string;questions:string[];files?:Attachment[];
+type Citation={fileId?:string;start?:number;end?:number;links?:{title:string;url:string}[];name:string;ref:string;range:string;rows:{number:number;text:string}[];excerpt:string;status:string}
+type Message = {interruption?:string;fileCites?:Citation[];id:string;role:string;type:string;channel?:string;time?:number;blocks:Block[];source:string;questions:string[];files?:Attachment[];
   media?:{src:string;alt:string}[];unmatched?:boolean;fallbackText?:string;
   thinkingLabel?:string;projection?:{fallback?:boolean;parseError?:string};details?:{content?:unknown;attachments?:{name:string;mime_type?:string}[]}};
 type Conversation = {health?:any;schemaVersion?:number;id?:string;title:string;projectId?:string;messages:Message[];point?:unknown};
@@ -98,7 +100,7 @@ async function select(id:string,target='',query=''){
   try{saved=JSON.parse(localStorage.getItem('archive.read.v1/'+id)||'null')?.id?.slice(8)||''}catch{}
   const index=Math.max(0,entry.ids.indexOf(target||saved))
   const from=Math.max(0,index-4),until=Math.min(entry.ids.length,Math.max(index+size,from+size))
-  const v=migrate(await (await libraryStore()).load(id,from,until,entry.revision) as Entry)
+  const v=await migrate(await (await libraryStore()).load(id,from,until,entry.revision) as Entry)
   if(ticket!==selection)return
   active.value=id
   try{localStorage.setItem('archive.active',id)}catch{}
@@ -137,7 +139,7 @@ async function extend(direction:number){
  const ticket=selection
  busy.value=true
  try{
-  const v=migrate(await (await libraryStore()).load(entry.id,a,b,entry.revision) as Entry)
+  const v=await migrate(await (await libraryStore()).load(entry.id,a,b,entry.revision) as Entry)
   if(ticket!==selection)return
   const old=anchor(),m=conversation.value.messages,add=v.data.messages
   let list=direction<0?[...add,...m]:[...m,...add]
@@ -210,7 +212,29 @@ async function refresh(id:string){
 function staleRadio(node:DNode & {_observed?:boolean,_original?:unknown}):boolean {
   return (node.tag==='radio-group'&&!!node._observed&&node._original==null)||!!node.children?.some(staleRadio)
 }
-function migrate(entry:Entry):Entry {
+async function migrate(entry:Entry):Promise<Entry> {
+  const missing=entry.data.messages.filter(m=>m.role==='assistant'&&m.details?.content&&(
+    (!m.fileCites&&/<filecite\b|\ue200genui\ue202/i.test(m.source))||
+    (m.projection?.fallback&&!m.interruption&&m.fallbackText)))
+  if(missing.length){
+    const matches=await legacySources(entry.data,missing)
+    for(const m of missing){
+      const match=matches.get(m.id)
+      if(m.projection?.fallback){
+        if(match)recoverInterrupted(m,match.row,match.snapshot)
+        continue
+      }
+      if(match){
+        const data=projectConversation({conversation:{id:entry.id},messages:[match.row],records:match.records}) as Conversation
+        m.fileCites=data.messages[0]?.fileCites
+      }
+      const updated=updateMessage(m,{}) as Message
+      if(!updated.projection?.fallback&&updated.fileCites){
+        m.blocks=updated.blocks
+        m.fileCites=updated.fileCites
+      }
+    }
+  }
   if(entry.data.schemaVersion===3){
     for(const m of entry.data.messages){
       if(m.role==='assistant'&&m.details?.content&&(/GenUI\.copy\(|;\s*if\s*\(|<textarea\b|=>\{const\s/.test(m.source)||m.blocks.some(b=>'component' in b?staleRadio(b.component):'html' in b&&/<span class="ds-inline-icon"[^>]*>◆|<(?:span class="ds-(?:badge|inline-[^"]+)"[^>]*|s)><\//.test(b.html)))){
@@ -230,7 +254,12 @@ function migrate(entry:Entry):Entry {
         metadata:{attachments:message.details?.attachments || []}
       }))
     };
-    return {...entry,data:projectConversation(raw) as Conversation};
+    const data=projectConversation(raw) as Conversation
+    // Legacy projections retain content but no longer have the original citation metadata.
+    for(const [i,m] of entry.data.messages.entries()){
+      if(m.fileCites?.length)data.messages[i]=m
+    }
+    return {...entry,data};
   } catch { return entry; }
 }
 function retainResources(old:any,next:any){
@@ -453,8 +482,33 @@ const untrack=track()
 const resize=new ResizeObserver(measure)
 onMounted(()=>{resize.observe(document.body);window.addEventListener('scroll',onScroll,{passive:true})})
 onUnmounted(()=>{resize.disconnect();untrack();window.removeEventListener('scroll',onScroll)})
+const citation=shallowRef<Citation>()
+const citationDialog=ref<HTMLDialogElement>()
 async function interact(e:MouseEvent){
  const n=e.target as HTMLElement
+ const chip=n.closest<HTMLElement>('button.ds-filecite')
+ if(chip){
+  e.preventDefault()
+  const id=chip.closest('article.turn')?.id.slice(8)
+  const message=displayed.value.find(m=>m.id===id)
+  const file=message?.fileCites?.[Number(chip.dataset.filecite)]
+  if(file){
+   const entry=library.value.find(e=>e.id===active.value)
+   let selected=file
+   if(file.fileId&&entry&&(!file.start||!file.end||file.rows.length!==file.end-file.start+1)){
+    try{
+      const store=await libraryStore()
+      const rows=(await store.load(entry.id,0,Number.MAX_SAFE_INTEGER,entry.revision) as Entry).data.messages
+      selected=await withArchivedFile(file,rows.flatMap(m=>m.files||[]))
+    }catch{/* Retain the citation even when the local library is unavailable. */}
+    if(entry.id!==active.value)return
+   }
+   citation.value=selected
+   await nextTick()
+   citationDialog.value?.showModal()
+  }
+  return
+ }
  if(n.matches('.md-code-actions button')){
   const block=n.closest('.md-code-block')!
   if(n.hasAttribute('aria-pressed'))n.setAttribute('aria-pressed',String(block.classList.toggle('wrap')))
@@ -550,14 +604,15 @@ onMounted(async () => {
             </template>
             <template v-else>
               <div v-if="message.thinkingLabel" class="thinking-label">{{message.thinkingLabel}}</div>
-              <div v-if="message.projection?.fallback" class="archive-warning">组件未能完整解析。以下保留可读取的归档内容。</div>
+              <div v-if="message.projection?.fallback&&!message.interruption" class="archive-warning">组件未能完整解析。以下保留可读取的归档内容。</div>
               <div v-if="message.fallbackText" class="user-plain">{{message.fallbackText}}</div>
               <template v-for="(block,blockIndex) in message.fallbackText?[]:live[liveKey(message.id)]?.blocks || message.blocks" :key="blockIndex">
                 <div v-if="'html' in block" class="prose md-prose" v-html="block.html"></div>
                 <DslNode v-else-if="'component' in block" :node="block.component" :scope-id="scopeId" :message-id="message.id"/>
                 <span v-else-if="'unresolved' in block" class="ds-unresolved" :title="block.unresolved.reason">〔动态内容未恢复〕</span>
               </template>
-              <details v-if="message.fallbackText&&message.source" class="archive-tail"><summary>查看网络原文及中断位置</summary><pre>{{message.source}}</pre><small>归档原文到此结束</small></details>
+              <small v-if="message.interruption" class="archive-interruption">原回复生成中断{{message.interruption==='client_stopped'?'（客户端停止）':''}}，仅显示已返回的内容。</small>
+              <details v-if="(message.fallbackText||message.interruption)&&message.source" class="archive-tail"><summary>查看网络原文及中断位置</summary><pre>{{message.source}}</pre><small>归档原文到此结束</small></details>
               <small v-if="message.unmatched">本消息的图片候选，图位未确认</small>
               <figure v-for="image in message.media" class="archive-upload"><img :src="image.src" :alt="image.alt"></figure>
               <div v-if="message.blocks.length" class="assistant-actions" aria-label="消息动作">
@@ -584,6 +639,22 @@ onMounted(async () => {
       </main>
 
       <button v-if="below" class="down" aria-label="跳到底部" @click="bottom"><ArrowDown :size="19"/></button>
+      <dialog ref="citationDialog" class="citation-preview" aria-labelledby="citation-title" @click.self="citationDialog?.close()" @close="citation=undefined">
+        <section v-if="citation">
+          <header><FileText :size="18"/><strong id="citation-title">{{citation.name}}</strong>
+            <button aria-label="关闭引用预览" @click="citationDialog?.close()"><X :size="18"/></button>
+          </header>
+          <p>{{[citation.range,citation.status].filter(Boolean).join(' · ')}}</p>
+          <div class="citation-links" v-if="citation.links?.length">
+            <a v-for="site in citation.links" :key="site.url" :href="site.url" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">{{site.title}}<small>{{site.url}}</small></a>
+          </div>
+          <div v-else-if="citation.rows.length" tabindex="0" class="citation-lines">
+            <div v-for="row in citation.rows" :key="row.number"><span>{{row.number}}</span><code>{{row.text}}</code></div>
+          </div>
+          <pre v-else-if="citation.excerpt">{{citation.excerpt}}</pre>
+          <p v-else>请核对原始文件或重新导入含文件引用的采集包。</p>
+        </section>
+      </dialog>
       <dialog ref="preview" class="photo" @click.self="preview?.close()" @keydown.left.prevent="step(-1)" @keydown.right.prevent="step(1)" @close="gallery=[];image=undefined">
         <div class="photo-tools"><button aria-label="上一张" @click="step(-1)"><ChevronLeft/></button>{{page+1}} / {{gallery.length}}
         <button aria-label="下一张" @click="step(1)"><ChevronRight/></button>

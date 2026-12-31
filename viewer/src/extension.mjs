@@ -166,8 +166,18 @@ export async function loadProjects(apply){
 
 // Older libraries did not retain the snapshot text. Supplement only exact matches.
 export async function legacyText(data){
+  return legacyRows(data,data.messages.filter(m=>m.role==='assistant'&&!m.networkOnly&&!m.snapshotText&&!m.fallbackText),
+    (raw,row)=>raw.snapshots?.[row.id]?.text?.trim()?raw.snapshots[row.id].text:null)
+}
+export function legacySources(data,needed){
+  return legacyRows(data,needed,(raw,row)=>{
+    const records=raw.records||raw.pages.slice().reverse().flatMap(p=>p.messages)
+    return {row,records,snapshot:raw.snapshots?.[row.id]}
+  })
+}
+async function legacyRows(data,rows,extract){
   const result=new Map()
-  const needed=new Map(data.messages.filter(m=>m.role==='assistant'&&!m.networkOnly&&!m.snapshotText&&!m.fallbackText).map(m=>[m.id,m]))
+  const needed=new Map(rows.map(m=>[m.id,m]))
   if(!embedded||!needed.size||!/^\w[\w-]{0,127}$/.test(data.id))return result
   try{
     const root=await read()
@@ -177,16 +187,17 @@ export async function legacyText(data){
     for await(const f of folder.values()){
       if(f.kind==='file'&&/^(capture|delta)-[a-f0-9]{64}\.json$/.test(f.name))files.push(await f.getFile())
     }
-    for(const file of files.sort((a,b)=>b.lastModified-a.lastModified)){
+    for(const file of files.sort((a,b)=>Number(b.name===data.health?.digest)-Number(a.name===data.health?.digest)||b.lastModified-a.lastModified)){
       try{
         if(!file.name.includes(await hash(await file.arrayBuffer())))continue
         const raw=JSON.parse(await file.text())
         if(raw.conversationId!==data.id)continue
         for(const row of raw.records||raw.pages.flatMap(p=>p.messages)){
-          const m=needed.get(row.id),text=raw.snapshots?.[row.id]?.text
-          if(m&&row.author?.role===m.role&&typeof text==='string'&&text.trim()&&
+          const m=needed.get(row.id)
+          if(m&&row.author?.role===m.role&&
               JSON.stringify(m.details?.content)===JSON.stringify(row.content)){
-            result.set(row.id,text);needed.delete(row.id)
+            const value=extract(raw,row)
+            if(value){result.set(row.id,value);needed.delete(row.id)}
           }
         }
       }catch{continue}

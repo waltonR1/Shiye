@@ -1,6 +1,7 @@
+import {resolveFileCitation,resolveWebCitation} from './file-citations.mjs'
 import {renderMarkdown} from '../../scripts/chat-render.mjs';
 import {componentText} from '../../scripts/chat-render.mjs';
-import {parseDsl} from './dsl-parser.mjs';
+import {parseDsl,protectedRanges} from './dsl-parser.mjs';
 import {evaluateExpression,skipBalanced} from './dsl-evaluator.mjs';
 
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({
@@ -23,6 +24,11 @@ function plainText(nodes) {
 function inlineElementHtml(node) {
   const attrs = node.attrs || {};
   if(node.tag==='entity')return '<span class="ds-entity">'+escapeHtml(attrs.value)+'</span>';
+  if(node.tag==='filecite'){
+    const {name,range,status,links}=node._file
+    const title=[name,range,status].filter(Boolean).join(' · ')
+    return '<button type="button" class="ds-filecite'+(links?' web-cite':'')+'" data-filecite="'+node._fileIndex+'" aria-haspopup="dialog" aria-label="'+escapeHtml(title)+'" title="'+escapeHtml(title)+'"><span>'+escapeHtml(name)+'</span></button>'
+  }
   if(node.tag==='memorycite')return '<sup class="ds-citation">[记忆引用]</sup>';
   if (node.tag === 'badge') {
     return '<span class="ds-badge" data-color="' + colorClass(attrs.color) + '">' +
@@ -95,6 +101,7 @@ function finalizeComponentChildren(children) {
     merged.splice(i,end-i,{type:'html',value:run.map(n=>n.attrs?.value??n.value).join(''),html:renderNarrative(run)});
   }
   return merged.map(child => {
+    if(child.tag==='filecite')return {type:'html',value:child._file.name,html:inlineElementHtml(child)}
     if (child.type !== 'text') return child;
     // Indentation before component text is template formatting, not authored
     // content. Removing it prevents a line such as "      **Title**" from
@@ -121,7 +128,7 @@ function markDecisionDescendants(node) {
 function makeContext(message, options) {
   const observed = options.observedStates?.[message.id] || {};
   return {
-    message, options, env: Object.create(null), stateBindings: {},icons:observed.icons||[],
+    message, options, fileCites:[], env: Object.create(null), stateBindings: {},icons:observed.icons||[],
     radioIndex: 0, checkboxIndex: 0, textareaIndex: 0, choiceIndex:0, repeatedImages:new WeakMap(), images:[...(observed.images||[])],
     observedRadios: observed.radios || [], observedCheckboxes: observed.checkboxes || [],
     metaRoot: message.metadata?.view_state?.root || {}, unresolved: new Map(),
@@ -244,6 +251,15 @@ function resolveElement(node, ctx, env) {
   const rawAttrs = node.attrs || [];
   const attrs = resolveAttrs(rawAttrs, ctx, env);
   const resolved = {type: 'element', tag: node.tag, attrs, children: [], svg: node.svg};
+  if(node.tag==='filecite'){
+    const ref=String(rawAttrs.find(a=>a.name==='ref')?.value||'')
+    const i=ctx.fileCites.length
+    resolved._fileIndex=i
+    resolved._file=ctx.options.savedCites?.[i]?.ref===ref?ctx.options.savedCites[i]:
+      ctx.webMarkers?.has(ref)?resolveWebCitation(ctx.message,ctx.webMarkers.get(ref),ref):
+      resolveFileCitation(ctx.message,ctx.options.records||[],ref,attrs)
+    ctx.fileCites.push(resolved._file)
+  }
   if(node.tag==='cite'){
     const citationId=attrs.refs?.[0]||rawAttrs.find(a=>a.name==='ref')?.value;
     const refs=attrs.refs||[citationId];
@@ -444,10 +460,10 @@ export function applyStateAction(action,current,value) {
   return next;
 }
 
-export function updateMessage(message,state) {
+export function updateMessage(message,state,recovery) {
   return projectAssistantMessage({id:message.id,content:message.details.content,
     metadata:{view_state:{root:message.interaction?.metaRoot||{}}}},
-  {observedStates:{[message.id]:message.interaction?.observed||{}},localState:{...message.interaction?.observed?.initial,...state}});
+  {recovery,savedCites:message.fileCites,observedStates:{[message.id]:message.interaction?.observed||{}},localState:{...message.interaction?.observed?.initial,...state}});
 }
 
 function projectAssistantMessage(message, options) {
@@ -461,8 +477,19 @@ function projectAssistantMessage(message, options) {
 
 function renderAssistant(message, options, source) {
   const ctx = makeContext(message, options);
+  if(source.includes('\ue200genui\ue202')){
+    const protectedCode=protectedRanges(source)
+    const markers=ctx.webMarkers=new Map()
+    source=source.replace(/\ue200genui\ue202([^\ue201]+)\ue201/g,(raw,json,offset)=>{
+      if(protectedCode.some(([a,b])=>offset>=a&&offset<b))return raw
+      try{if(!JSON.parse(json)?.citation)return raw}catch{return raw}
+      const ref='web-'+offset
+      markers.set(ref,raw)
+      return '<FileCite ref="'+ref+'"/>'
+    })
+  }
   let parsed;
-  try { parsed = parseDsl(source); }
+  try { parsed = parseDsl(source,{recovery:options.recovery}); }
   catch (error) {
     return {
       blocks: [{html: decorateRenderedHtml(renderMarkdown(componentText(source)))}],
@@ -489,7 +516,7 @@ function renderAssistant(message, options, source) {
       } else if (item.type === 'unresolved') blocks.push({unresolved: item});
     }
   }
-  return {blocks, projection: {unresolved: [...ctx.unresolved.values()], stats: ctx.stats}};
+  return {blocks, ...(ctx.fileCites.length?{fileCites:ctx.fileCites}:{}), projection: {unresolved: [...ctx.unresolved.values()], stats: ctx.stats}};
 }
 
 function projectUserMessage(message) {
@@ -502,6 +529,7 @@ export function projectConversation(archive, options = {}) {
   if (typeof archive?.conversation?.id !== 'string' || !Array.isArray(archive.messages)) {
     throw Error('请选择本地结构化对话 JSON');
   }
+  options={...options,records:archive.records||archive.messages};
   const diagnostics = {messages: 0, fallbackMessages: 0, unresolvedExpressions: 0, components: {}};
   const messages = archive.messages.map(message => {
     const content = message.content || {};
@@ -520,7 +548,7 @@ export function projectConversation(archive, options = {}) {
     }
     return {
       id: message.id, role, type: content.content_type, channel: message.channel, time: message.create_time,
-      blocks: projected.blocks, source,
+      blocks: projected.blocks, source, ...(projected.fileCites?{fileCites:projected.fileCites}:{}),
       questions: [...new Set([...source.matchAll(/\bQ(\d{3})(?!\d)/g)].map(match => match[1]))],
       details: {content, attachments: message.metadata?.attachments || []},
       interaction: {metaRoot:message.metadata?.view_state?.root||{},observed:options.observedStates?.[message.id]},

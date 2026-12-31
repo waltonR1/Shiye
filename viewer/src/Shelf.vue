@@ -6,6 +6,7 @@ import {layout,localTitle,change,backup,inspectBackup,replaceBackup} from './per
 type Item={id:string,ids?:string[],data:{title:string,health?:any,point?:unknown}}
 const props=defineProps<{embedded:boolean,folder:string,busy:boolean,items:Item[],active:string,remove:(id:string)=>Promise<void>,exportMarkdown:(id:string,ids?:string[],name?:string)=>Promise<string>}>()
 const emit=defineEmits<{connect:[change?:boolean,rescan?:boolean],select:[id:string],close:[],search:[]}>()
+const version=(globalThis as any).chrome?.runtime?.getManifest?.().version||'0.13.1'
 const connected=computed(()=>props.folder.startsWith('已连接'))
 const manual=props.embedded&&typeof Reflect.get(window,'showDirectoryPicker')!=='function'
 const statusLabel=computed(()=>!props.embedded?'本地预览':manual?'手动导入':connected.value?'目录已连接':props.folder.startsWith('重新')?'重新授权目录':'选择归档目录')
@@ -131,7 +132,7 @@ function restore(){
    <p>已校验 {{Object.keys(pending).length}} 项。恢复将替换全部本地设置和修改，原始会话不受影响。建议先备份当前修改。</p>
    <button class="solid" @click="restore">确认替换并刷新</button>
   </div>
-  <div class="app-version">拾页 Shiye · 0.13.0</div>
+  <div class="app-version">拾页 Shiye · {{version}}</div>
   <template v-if="hidden.length"><h4>已隐藏的会话</h4>
    <button class="shelf-action" v-for="e in hidden" :key="e.id" @click="toggle('hidden',e.id)"><ArchiveRestore :size="16"/>显示 {{localTitle(e)}}</button>
   </template>
